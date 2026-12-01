@@ -2,6 +2,19 @@
 
 Versions are the `@version` of the mod. The newest is first. Dates are when the version was tested by the author.
 
+## 1.1.4 (2026-11-30)
+
+### Added
+- **Acrylic and Mica backgrounds** (issue 5): **Panel background** for Columns now offers Acrylic, Mica and Mica Alt, which let the desktop show through like a translucent Explorer (for example with Windows 11 File Explorer Styler), instead of a solid colour that covered it. The sidebar and the details pane have their own **Sidebar background** and **Pane background**, which follow the Columns panel's by default.
+- **Columns in the right-click menu:** right-clicking the empty space of a folder now offers Columns in its **View** submenu, after Explorer's own layouts, in both the Windows 11 menu and the classic one. Without the command bar (for example with File Explorer Styler's "No command bar"), this is the way to Columns.
+- **Ctrl+Shift+9** turns Columns on, next to Explorer's own Ctrl+Shift+1 to 8. The right-click menus show it, as Explorer shows its own.
+- **The menu of a column's empty space** now lists what Explorer's own does under its quick row: View (Columns checked, and Explorer's layouts to leave it), Sort by, Group by, New and the entries other programs add.
+
+### Fixed
+- **The sidebar's right edge:** the sidebar now also covers Explorer's own splitter and margin, whose opaque strip and double border showed beside a translucent sidebar. A thin divider marks its edge, and dragging the edge still resizes the pane (Explorer's own splitter takes the drag).
+- **The details pane over Acrylic or Mica:** its pages no longer paint a solid background over the backdrop.
+- **Columns not restored in a new window** (issue 6): when the window does not show a folder within 5 s (a page that is not a folder, such as Home on some builds, or a slow start), Columns is restored when the first folder shows, instead of not at all.
+
 ## 1.1.3 (2026-11-25)
 
 ### Removed

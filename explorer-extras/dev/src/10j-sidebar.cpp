@@ -47,12 +47,19 @@ struct SidebarPanel {
     muxc::StackPanel host{nullptr};
     HWND pane = nullptr;      // The visible native pane the island sits on.
     RECT rect{};              // Where the island is, in the window's client coordinates.
+    int passWidth = 0;        // The strip at its right edge over Explorer's own splitter (pixels).
+    LONG splitX = 0;          // Where that splitter starts, in screen pixels.
+    bool uncovered = false;   // A drag on the splitter: the island leaves it free while it lasts, so Explorer resizes.
+    muxc::Border grip{nullptr};  // The strip over Explorer's splitter, with the resize cursor.
     bool shown = false;
     bool built = false;
     int tickMs = 60;
     unsigned ticks = 0;
     ULONGLONG iconSide = 0;   // The icon size (pixels) the rows asked for.
     bool dark = false;        // The theme the tag icons were last made for.
+    muxc::Grid background{nullptr};  // The layer under the rows: its colour, or clear over a system backdrop.
+    int bgMode = -99;         // The background mode last applied, and its theme.
+    bool bgDark = false;
     struct Section {
         std::wstring key;
         muxc::StackPanel body{nullptr};
@@ -683,6 +690,8 @@ muxc::StackPanel SidebarMakeBody(std::wstring const& key, bool collapsed) {
     return body;
 }
 
+void SidebarMakeEdge(WindowState* state, SidebarPanel* panel, muxc::Grid const& root);
+
 void SidebarBuild(WindowState* state, SidebarPanel* panel) {
     muxc::StackPanel host;
     host.Orientation(muxc::Orientation::Vertical);
@@ -813,16 +822,19 @@ void SidebarBuild(WindowState* state, SidebarPanel* panel) {
     auto background = LoadXaml(std::wstring(L"<Grid ") + kXamlNs + L" Background='{ThemeResource SolidBackgroundFillColorBaseBrush}'/>").as<muxc::Grid>();
     background.Children().Append(scroller);
     root.Children().Append(background);
+    panel->background = background;
     muxc::Canvas overlay;
     overlay.IsHitTestVisible(false);
     root.Children().Append(overlay);
     panel->overlay = overlay;
+    SidebarMakeEdge(state, panel, root);
 
     auto source = mux::Hosting::DesktopWindowXamlSource();
     source.Initialize(winrt::Microsoft::UI::WindowId{(uint64_t)state->topLevel});
     source.Content(root);
     panel->source = source;
     panel->bridge = source.SiteBridge();
+    IslandBackgroundTick(source, background, IslandBackgroundMode(g_sidebarBackground), state->topLevel, &panel->bgMode, &panel->bgDark);
     g_sidebarWindowLocal = (HWND)panel->bridge.WindowId().Value;
     SidebarRegisterDrop(state, panel);
     panel->built = true;
@@ -838,22 +850,91 @@ BOOL CALLBACK SidebarFindPaneProc(HWND hwnd, LPARAM lParam) {
     return TRUE;
 }
 
-// The rectangle of the visible navigation pane, in the window's client coordinates. False when none is visible.
+// The rectangle of the visible navigation pane, in the window's client coordinates, widened over Explorer's splitter up to
+// the file area, so the gap between the two (painted by Explorer, opaque) does not show beside a translucent sidebar. False
+// when no pane is visible.
 bool SidebarPaneRect(WindowState* state, SidebarPanel* panel, RECT* rect) {
     HWND found = nullptr;
     EnumChildWindows(state->topLevel, SidebarFindPaneProc, (LPARAM)&found);
     if (!found || !GetWindowRect(found, rect)) {
         return false;
     }
+    panel->passWidth = 0;
+    RECT view;
+    HWND fileArea = FindVisibleChild(state->topLevel, L"SHELLDLL_DefView");
+    if (fileArea && GetWindowRect(fileArea, &view) && view.left > rect->right && view.left - rect->right <= 24 &&
+        view.top < rect->bottom && view.bottom > rect->top) {
+        panel->passWidth = view.left - rect->right;
+        panel->splitX = rect->right;
+        rect->right = view.left;
+    }
+    // The same on the left: Explorer leaves a margin between the tab's edge and the tree.
+    RECT tab;
+    HWND tabWindow = FindVisibleChild(state->topLevel, L"ShellTabWindowClass");
+    if (tabWindow && GetWindowRect(tabWindow, &tab) && tab.left < rect->left && rect->left - tab.left <= 24) {
+        Wh_Log(L"sidebar: covering %ld px left of the navigation pane", rect->left - tab.left);
+        rect->left = tab.left;
+    }
     MapWindowPoints(nullptr, state->topLevel, (POINT*)rect, 2);
     panel->pane = found;
     return rect->right > rect->left && rect->bottom > rect->top;
+}
+
+// The sidebar's right edge: a thin divider that always shows, and over Explorer's splitter (which the island covers, so
+// its own borders never show) a grip. A press on the grip lets the island step back off the splitter and presses again
+// with real input, so the splitter takes the drag and Explorer resizes the pane; the island covers it again on release.
+void SidebarMakeEdge(WindowState* state, SidebarPanel* panel, muxc::Grid const& root) {
+    auto divider = SidebarThemedBorder(L"DividerStrokeColorDefaultBrush");
+    divider.Width(1);
+    divider.HorizontalAlignment(mux::HorizontalAlignment::Right);
+    divider.VerticalAlignment(mux::VerticalAlignment::Stretch);
+    divider.IsHitTestVisible(false);
+    root.Children().Append(divider);
+    muxc::Border grip;
+    grip.HorizontalAlignment(mux::HorizontalAlignment::Right);
+    grip.VerticalAlignment(mux::VerticalAlignment::Stretch);
+    grip.Width(0);
+    grip.Background(Brush(0, 0, 0, 0));
+    try {
+        grip.as<mux::IUIElementProtected>().ProtectedCursor(winrt::Microsoft::UI::Input::InputSystemCursor::Create(
+            winrt::Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast));
+    } catch (...) {
+    }
+    Keep(grip, grip.PointerPressed(winrt::auto_revoke, [state](Inspectable const&, mux::Input::PointerRoutedEventArgs const& args) {
+        SidebarPanel* panel = state->sidebar;
+        if (!panel || panel->passWidth <= 0 || !panel->bridge || panel->uncovered) {
+            return;
+        }
+        if (args.Pointer().PointerDeviceType() != winrt::Microsoft::UI::Input::PointerDeviceType::Mouse) {
+            return;
+        }
+        args.Handled(true);
+        panel->uncovered = true;
+        RECT r = panel->rect;
+        r.right -= panel->passWidth;
+        panel->bridge.MoveAndResize(winrt::Windows::Graphics::RectInt32{r.left, r.top, r.right - r.left, r.bottom - r.top});
+        panel->rect = r;
+        // The press again, now on the splitter: up, then down, where the pointer is.
+        INPUT input[2] = {};
+        input[0].type = INPUT_MOUSE;
+        input[0].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        input[1].type = INPUT_MOUSE;
+        input[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        SendInput(2, input, sizeof(INPUT));
+        LogVerbose(L"sidebar: the splitter takes the drag");
+    }));
+    root.Children().Append(grip);
+    panel->grip = grip;
 }
 
 void SidebarPlace(SidebarPanel* panel, RECT const& r) {
     panel->bridge.MoveAndResize(winrt::Windows::Graphics::RectInt32{r.left, r.top, r.right - r.left, r.bottom - r.top});
     panel->bridge.Show();
     SetWindowPos((HWND)panel->bridge.WindowId().Value, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (panel->grip) {
+        double scale = GetDpiForWindow((HWND)panel->bridge.WindowId().Value) / 96.0;
+        panel->grip.Width(panel->passWidth > 0 && !panel->uncovered ? panel->passWidth / (scale > 0 ? scale : 1.0) + 2 : 0.0);
+    }
     panel->rect = r;
     panel->shown = true;
 }
@@ -927,6 +1008,10 @@ void SidebarTick() {
             }
             return;
         }
+        if (panel->built && panel->ticks % 20 == 0) {
+            IslandBackgroundTick(panel->source, panel->background, IslandBackgroundMode(g_sidebarBackground), state->topLevel,
+                                 &panel->bgMode, &panel->bgDark);
+        }
         if (!panel->built) {
             SidebarBuild(state, panel);
         }
@@ -937,6 +1022,25 @@ void SidebarTick() {
                 panel->shown = false;
             }
             return;
+        }
+        if (panel->passWidth > 0) {
+            // Explorer's splitter is under the island's right edge; during a drag on it the island stays back (see the grip).
+            if (panel->uncovered) {
+                // Once the splitter holds the mouse (its drag has started), the island can cover it again: the drag
+                // follows the capture, not what is drawn. Or the drag is over.
+                HWND captured = GetCapture();
+                bool splitterHolds = captured && GetAncestor(captured, GA_ROOT) == state->topLevel &&
+                                     captured != (HWND)panel->bridge.WindowId().Value &&
+                                     GetParent(captured) != (HWND)panel->bridge.WindowId().Value;
+                if (splitterHolds || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+                    panel->uncovered = false;
+                }
+            }
+            if (panel->uncovered) {
+                r.right -= panel->passWidth;
+            }
+        } else {
+            panel->uncovered = false;
         }
         if (!panel->shown || memcmp(&r, &panel->rect, sizeof(r)) != 0) {
             SidebarPlace(panel, r);
@@ -1022,6 +1126,7 @@ void ReleaseSidebar(WindowState* state) {
             }
         }
         panel->sections.clear();
+        panel->grip = nullptr;
         panel->tagRows.clear();
         SidebarRevokeDrop(panel);
         panel->locationMarks.clear();

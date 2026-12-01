@@ -36,7 +36,7 @@ This file is generated from `settings.schema.json` by `docs/make-settings-doc.py
 | Maximum column width | 420 | Columns fit their longest name up to this width (in pixels). Longer names are shortened. (80 to 1200) |
 | Shift + double-click to even widths | on | Shift + double-click a column border gives all columns the same width. They stay so until a border is double-clicked alone. |
 | Show the focus outline | off | Draws an outline around the item under the keyboard cursor. The selection highlight always shows. |
-| Panel background | Theme colour | Explorer uses its own file list colour. Theme uses the standard dark or light colour. |
+| Panel background | Theme colour | Explorer uses its own file list colour. Theme uses the standard dark or light colour. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer (for example with Windows 11 File Explorer Styler). |
 | Accent badge on the path chevron | off | The chevron of the folder you came from sits in a round accent badge, instead of a muted one. |
 | Alternate row shading | on | Every other row is a shade apart, to follow a line across a wide column. |
 
@@ -62,6 +62,7 @@ This file is generated from `settings.schema.json` by `docs/make-settings-doc.py
 | Animate the pane | on | The content slides and fades in when the selection changes. |
 | Open previews by themselves | on | When off, a button on the preview opens it, and switches back to the thumbnail. |
 | Count folder sizes by itself | off | A folder’s size, contents and types are counted when it is selected, which can use some CPU on a slow computer. Off, a button counts them when you ask. |
+| Pane background | Same as the Columns panel | Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer. |
 
 ### Previews
 
@@ -96,6 +97,7 @@ This file is generated from `settings.schema.json` by `docs/make-settings-doc.py
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Replace the navigation pane | off | Covers Explorer’s navigation pane with a sidebar of Favorites, Locations and Tags. Off leaves the navigation pane as it is. |
+| Sidebar background | Same as the Columns panel | Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer. |
 | Highlight section headers on hover | off | Gives the Favorites, Locations and Tags headers a background while the pointer is over them. The chevron and the … button have their own. |
 | Let the Drives and devices group collapse | off | Adds a chevron to the group so it can be closed. Off keeps it always open, and a click on its row opens This PC. |
 | List drives without a group | off | Puts the drives, OneDrive and phones straight in Locations instead of under Drives and devices. |

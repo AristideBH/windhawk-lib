@@ -2,7 +2,7 @@
 // @id              explorer-extras
 // @name            Explorer Extras
 // @description     Additions for File Explorer, one switch per feature: Columns (Miller columns), a details and preview pane (PDF, text, Markdown, images, video, sound), colour labels (tags) on files and folders, and a sidebar of favorites, locations and tags.
-// @version              1.1.3
+// @version              1.1.4
 // @author          AristideBH
 // @github          https://github.com/AristideBH
 // @donateUrl       https://ko-fi.com/aristidebh
@@ -124,10 +124,13 @@ If you like it, you can support the work on Ko-fi: https://ko-fi.com/aristidebh
       $description: Draws an outline around the item under the keyboard cursor. The selection highlight always shows.
     - background: theme
       $name: Panel background
-      $description: Explorer uses its own file list colour. Theme uses the standard dark or light colour.
+      $description: Explorer uses its own file list colour. Theme uses the standard dark or light colour. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer (for example with Windows 11 File Explorer Styler).
       $options:
       - explorer: Explorer colour
       - theme: Theme colour
+      - acrylic: Acrylic
+      - mica: Mica
+      - micaAlt: Mica Alt
     - staleAccent: false
       $name: Accent badge on the path chevron
       $description: The chevron of the folder you came from sits in a round accent badge, instead of a muted one.
@@ -164,6 +167,16 @@ If you like it, you can support the work on Ko-fi: https://ko-fi.com/aristidebh
     - autoFolderSize: false
       $name: Count folder sizes by itself
       $description: A folder’s size, contents and types are counted when it is selected, which can use some CPU on a slow computer. Off, a button counts them when you ask.
+    - paneBackground: same
+      $name: Pane background
+      $description: Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer.
+      $options:
+      - same: Same as the Columns panel
+      - explorer: Explorer colour
+      - theme: Theme colour
+      - acrylic: Acrylic
+      - mica: Mica
+      - micaAlt: Mica Alt
     $name: Pane
   - previews:
     - livePreview: true
@@ -215,6 +228,16 @@ If you like it, you can support the work on Ko-fi: https://ko-fi.com/aristidebh
   - sidebarOn: false
     $name: Replace the navigation pane
     $description: Covers Explorer’s navigation pane with a sidebar of Favorites, Locations and Tags. Off leaves the navigation pane as it is.
+  - sidebarBackground: same
+    $name: Sidebar background
+    $description: Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer.
+    $options:
+    - same: Same as the Columns panel
+    - explorer: Explorer colour
+    - theme: Theme colour
+    - acrylic: Acrylic
+    - mica: Mica
+    - micaAlt: Mica Alt
   - sidebarHeaderHover: false
     $name: Highlight section headers on hover
     $description: Gives the Favorites, Locations and Tags headers a background while the pointer is over them. The chevron and the … button have their own.
@@ -297,6 +320,7 @@ If you like it, you can support the work on Ko-fi: https://ko-fi.com/aristidebh
 #include <windhawk_utils.h>
 
 #include <winrt/Microsoft.UI.Composition.h>
+#include <winrt/Microsoft.UI.Composition.SystemBackdrops.h>
 #include <winrt/Microsoft.UI.Content.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <winrt/Windows.Graphics.Imaging.h>
@@ -490,7 +514,9 @@ std::atomic<bool> g_rememberWidth{true};
 std::atomic<bool> g_rememberLayout{true};
 std::atomic<bool> g_remoteMarks{true};   // Fixed: the marks of cloud, network and device items.
 std::atomic<bool> g_desktopRealOnly{false};
-std::atomic<int> g_backgroundMode{0};  // 0 Explorer, 1 theme
+std::atomic<int> g_backgroundMode{0};  // 0 Explorer, 1 theme, 2 acrylic, 3 Mica, 4 Mica Alt
+std::atomic<int> g_sidebarBackground{-1};  // The same, or -1 for the Columns panel's
+std::atomic<int> g_paneBackground{-1};     // The same for the details pane
 std::atomic<int> g_styleVersion{0};
 std::atomic<int> g_minWidth{160};
 std::atomic<int> g_maxWidth{420};
@@ -728,6 +754,7 @@ constexpr SettingInfo kSettings[] = {
     {L"paneAnimation", L"details.pane.paneAnimation", SettingKind::Bool, 1, L"", 0, 0, false},
     {L"autoPreview", L"details.pane.autoPreview", SettingKind::Bool, 1, L"", 0, 0, false},
     {L"autoFolderSize", L"details.pane.autoFolderSize", SettingKind::Bool, 0, L"", 0, 0, false},
+    {L"paneBackground", L"details.pane.paneBackground", SettingKind::Enum, 0, L"same", 0, 0, false},
     {L"livePreview", L"details.previews.livePreview", SettingKind::Bool, 1, L"", 0, 0, false},
     {L"previewImages", L"details.previews.previewImages", SettingKind::Bool, 1, L"", 0, 0, false},
     {L"previewMedia", L"details.previews.previewMedia", SettingKind::Bool, 1, L"", 0, 0, false},
@@ -742,6 +769,7 @@ constexpr SettingInfo kSettings[] = {
     {L"colourName6", L"labels.names.colourName6", SettingKind::String, 0, L"Blue", 0, 0, false},
     {L"colourName7", L"labels.names.colourName7", SettingKind::String, 0, L"Purple", 0, 0, false},
     {L"sidebarOn", L"sidebar.sidebarOn", SettingKind::Bool, 0, L"", 0, 0, false},
+    {L"sidebarBackground", L"sidebar.sidebarBackground", SettingKind::Enum, 0, L"same", 0, 0, false},
     {L"sidebarHeaderHover", L"sidebar.sidebarHeaderHover", SettingKind::Bool, 0, L"", 0, 0, false},
     {L"sidebarDrivesCollapsible", L"sidebar.sidebarDrivesCollapsible", SettingKind::Bool, 0, L"", 0, 0, false},
     {L"sidebarDrivesFlat", L"sidebar.sidebarDrivesFlat", SettingKind::Bool, 0, L"", 0, 0, false},
@@ -1044,7 +1072,12 @@ HWND SidebarWindow();                       // 10j: the window of the sidebar on
 
 using TranslateAcceleratorW_t = int(WINAPI*)(HWND, HACCEL, LPMSG);
 TranslateAcceleratorW_t TranslateAcceleratorW_Original;
+bool ColumnsShortcut(LPMSG msg);  // 10h3: Ctrl+Shift+9.
+
 int WINAPI TranslateAcceleratorW_Hook(HWND hwnd, HACCEL accel, LPMSG msg) {
+    if (!g_renaming && ColumnsShortcut(msg)) {
+        return 1;
+    }
     if (PaneHandleAltP(hwnd, msg)) {
         return 1;  // Taken: Explorer's Preview pane never opens.
     }
@@ -4818,6 +4851,10 @@ struct ContextMenuState {
     std::vector<Pidl> genericChildren;
     std::function<void()> afterCommand;
     bool insideArchive = false;  // The items are inside an archive that is being browsed.
+    // The menu of a column's empty space, from Explorer's own view (View, Sort by, Group by, New): its commands are followed
+    // like the toolbar's, and one of Explorer's eight layouts leaves Columns.
+    bool background = false;
+    std::set<UINT> layoutIds;
     muxc::Primitives::FlyoutBase flyout{nullptr};
     winrt::event_token closedToken{};
     std::vector<std::pair<muxc::MenuFlyoutItem, winrt::event_token>> hooks;
@@ -5193,6 +5230,27 @@ void RetimeTick(mud::DispatcherQueueTimer const& timer, int* current, int wanted
 
 mux::Media::SolidColorBrush Brush(uint8_t a, uint8_t r, uint8_t g, uint8_t b) {
     return mux::Media::SolidColorBrush(winrt::Windows::UI::Color{a, r, g, b});
+}
+
+// Acrylic, Mica or Mica Alt: the panel's island gets that system backdrop, which samples what is behind the window (not Explorer's
+// own list under the panel), so it follows a translucent Explorer such as Windows 11 File Explorer Styler's (issue 5).
+// Another mode takes the backdrop off.
+void SetPanelBackdrop(mux::Hosting::DesktopWindowXamlSource const& source, int mode) {
+    try {
+        if (mode == 3 || mode == 4) {
+            mux::Media::MicaBackdrop mica;
+            if (mode == 4) {
+                mica.Kind(winrt::Microsoft::UI::Composition::SystemBackdrops::MicaKind::BaseAlt);
+            }
+            source.SystemBackdrop(mica);
+        } else if (mode == 2) {
+            source.SystemBackdrop(mux::Media::DesktopAcrylicBackdrop());
+        } else if (source.SystemBackdrop()) {
+            source.SystemBackdrop(nullptr);
+        }
+    } catch (...) {
+        LogHresult(L"panel backdrop");
+    }
 }
 
 // The panel's background, as the setting says.
@@ -9730,6 +9788,25 @@ std::wstring MenuText(HMENU menu, UINT position, MENUITEMINFOW* info) {
 }
 
 int ArchiveParentColumn(WindowState* state, Column* column);
+void LeaveColumns(WindowState* state);  // 09
+void RememberColumns(bool on);          // 10
+
+// The hint of a layout's shortcut, Ctrl+Shift and a digit, with the keys' names in the keyboard's language ("Ctrl+Maj+9").
+std::wstring LayoutShortcutText(int digit) {
+    auto keyName = [](UINT vk, const wchar_t* fallback) {
+        wchar_t name[32] = L"";
+        LONG scan = (LONG)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) << 16;
+        if (!GetKeyNameTextW(scan, name, ARRAYSIZE(name)) || !name[0]) {
+            return std::wstring(fallback);
+        }
+        std::wstring text = name;
+        for (size_t i = 1; i < text.size(); i++) {
+            text[i] = towlower(text[i]);
+        }
+        return text;
+    };
+    return keyName(VK_CONTROL, L"Ctrl") + L"+" + keyName(VK_SHIFT, L"Shift") + L"+" + std::to_wstring(digit);
+}
 
 // Runs one command of the shell's menu for the items the menu was made for.
 void RunContextCommand(UINT id) {
@@ -9752,6 +9829,8 @@ void RunContextCommand(UINT id) {
                     std::vector<size_t> entries = context->entries;
                     HWND owner = context->owner;
                     UINT idFirst = context->idFirst;
+                    bool background = context->background;
+                    bool layout = context->layoutIds.count(id) > 0;
                     // For an undo of a delete: the paths, before they are gone.
                     std::vector<std::wstring> pathsBefore;
                     for (size_t entry : entries) {
@@ -9811,6 +9890,13 @@ void RunContextCommand(UINT id) {
                         });
                         return;
                     }
+                    if (background && state->on) {
+                        // Sort by and Group by change Explorer's view: what it was is kept, to see the change (as for the toolbar).
+                        state->specBeforeMenu = SortSpec{};
+                        if (IShellBrowser* browser = BrowserOf(state->topLevel)) {
+                            ReadSortSpec(browser, &state->specBeforeMenu);
+                        }
+                    }
                     CMINVOKECOMMANDINFOEX invoke = {};
                     invoke.cbSize = sizeof(invoke);
                     invoke.hwnd = owner;
@@ -9826,6 +9912,21 @@ void RunContextCommand(UINT id) {
                     // The command ran a message loop of its own: the window, and the column, may be gone by now.
                     if (g_unloading || StateForThisThread(false) != state) {
                         return;
+                    }
+                    if (background && state->on) {
+                        if (layout) {
+                            // One of Explorer's own layouts: Columns steps aside for it.
+                            LeaveColumns(state);
+                            RememberColumns(false);
+                            return;
+                        }
+                        // Followed like a toolbar command: a new sort or group, a new item to rename (New).
+                        ULONGLONG now = GetTickCount64();
+                        state->specCheckAt = now + 300;
+                        state->postActionAt = now + 150;
+                        state->syncSelAt = now + 70;
+                        state->postActionAt2 = now + 800;
+                        state->watchEditUntil = now + 1500;
                     }
                     bool columnThere = false;
                     for (auto& open : state->columns) {
@@ -9863,7 +9964,7 @@ void InitSubmenu(WindowState* state, HMENU submenu, int position) {
 void FillFlyoutItems(WindowState* state, HMENU menu,
                      winrt::Windows::Foundation::Collections::IVector<
                          muxc::MenuFlyoutItemBase> const& items,
-                     int depth, std::set<int> const* skip = nullptr) {
+                     int depth, std::set<int> const* skip = nullptr, bool plain = false) {
     // Inside an archive only Copy is offered. Properties on such items took
     // Explorer down in the 0.7.2 test, and Delete, Cut, Rename, Send to and
     // the like have no meaning there.
@@ -9914,7 +10015,16 @@ void FillFlyoutItems(WindowState* state, HMENU menu,
             }
             continue;
         }
-        muxc::MenuFlyoutItem item;
+        muxc::MenuFlyoutItem item{nullptr};
+        if ((info.fState & MFS_CHECKED) && !plain) {
+            // The current choice of a list (a layout, a sort order): marked, as in Explorer's menu.
+            muxc::RadioMenuFlyoutItem radio;
+            radio.GroupName(L"ee-shell-" + std::to_wstring((uintptr_t)menu));
+            radio.IsChecked(true);
+            item = radio;
+        } else {
+            item = muxc::MenuFlyoutItem();
+        }
         item.Text(text);
         item.IsEnabled(!(info.fState & (MFS_DISABLED | MFS_GRAYED)));
         item.Tag(winrt::box_value((uint32_t)info.wID));
@@ -11364,11 +11474,12 @@ struct MenuBuilder {
         });
         muxc::Primitives::FlyoutShowOptions options;
         options.Position(position);
+        // Every menu opens the same way: under the pointer, or over it when there is no room below (the quick row then
+        // ends up at the bottom, next to the pointer). A flyout's own default is over it.
+        options.Placement(muxc::Primitives::FlyoutPlacementMode::BottomEdgeAlignedLeft);
         if (avoid) {
-            // The clicked row stays uncovered: the menu goes under it, or over it when there is
-            // no room below, and the quick row ends up on the side next to it.
+            // The clicked row stays uncovered: the menu goes under it, or over it.
             options.ExclusionRect(*avoid);
-            options.Placement(muxc::Primitives::FlyoutPlacementMode::BottomEdgeAlignedLeft);
         }
         flyout.ShowAt(anchor, options);
     }
@@ -11727,6 +11838,275 @@ void ShowItemFlyout(WindowState* state, Column* column, muxc::ListView const& li
     }
 }
 
+// Explorer's View submenu, in any language: its eight layouts, then a separator. Only the checked layout is a radio item,
+// so one at least is. The desktop's has three sizes only.
+bool LayoutSubmenuShape(HMENU sub) {
+    int count = sub ? GetMenuItemCount(sub) : 0;
+    if (count < 8) {
+        return false;
+    }
+    bool radio = false;
+    for (int j = 0; j < 9 && j < count; j++) {  // A folder that is not grouped has no Expand and Collapse, nor the separator.
+        MENUITEMINFOW info = {sizeof(info)};
+        info.fMask = MIIM_FTYPE | MIIM_SUBMENU;
+        if (!GetMenuItemInfoW(sub, j, TRUE, &info)) {
+            return false;
+        }
+        bool separator = (info.fType & MFT_SEPARATOR) != 0;
+        if (j < 8) {
+            if (separator || info.hSubMenu) {
+                return false;
+            }
+            radio = radio || (info.fType & MFT_RADIOCHECK);
+        } else if (!separator) {
+            return false;
+        }
+    }
+    return radio;
+}
+
+muxc::IconElement MakeColumnsIcon();  // 10
+void LabelsAddTagsEntry(WindowState* state, winrt::Windows::Foundation::Collections::IVector<muxc::MenuFlyoutItemBase> const& items,
+                        bool group);  // 10i2
+
+// The picture a program put on its entry of the shell's menu (Terminal, an editor), as a 16 px image, or null.
+mux::UIElement MenuItemBitmapIcon(HMENU menu, int position) {
+    try {
+        MENUITEMINFOW info = {sizeof(info)};
+        info.fMask = MIIM_BITMAP;
+        if (!GetMenuItemInfoW(menu, position, TRUE, &info) || (UINT_PTR)info.hbmpItem <= (UINT_PTR)HBMMENU_POPUP_MINIMIZE) {
+            return nullptr;  // None, or one of the system's drawn ones.
+        }
+        IconBits bits;
+        if (!ReadBitmapBits(info.hbmpItem, &bits) || bits.width <= 0 || bits.height <= 0) {
+            return nullptr;
+        }
+        mux::Media::Imaging::WriteableBitmap image(bits.width, bits.height);
+        auto buffer = image.PixelBuffer();
+        winrt::com_ptr<IBufferByteAccessLocal> access;
+        winrt::check_hresult(((::IUnknown*)winrt::get_abi(buffer))->QueryInterface(kIidBufferByteAccess, access.put_void()));
+        uint8_t* pixels = nullptr;
+        winrt::check_hresult(access->Buffer(&pixels));
+        if (!pixels || buffer.Capacity() < bits.bgra.size()) {
+            return nullptr;
+        }
+        memcpy(pixels, bits.bgra.data(), bits.bgra.size());
+        buffer.Length((uint32_t)bits.bgra.size());
+        image.Invalidate();
+        muxc::Image icon;
+        icon.Source(image);
+        icon.Width(16);
+        icon.Height(16);
+        icon.Stretch(mux::Media::Stretch::Uniform);
+        return icon;
+    } catch (...) {
+    }
+    return nullptr;
+}
+
+// Explorer's own menu of the empty space of the folder Explorer's view shows, when that is the column's (the view follows
+// the active column; right after a click it may not have caught up).
+IContextMenu* BackgroundShellMenu(WindowState* state, Column* column) {
+    IShellBrowser* browser = BrowserOf(state->topLevel);
+    if (!browser) {
+        return nullptr;
+    }
+    Pidl current = CurrentFolder(browser);
+    if (!current || !ILIsEqual(current.get(), column->folder.get())) {
+        Wh_Log(L"background menu: Explorer's view shows another folder, only the quick row");
+        return nullptr;
+    }
+    IShellView* view = nullptr;
+    if (FAILED(browser->QueryActiveShellView(&view)) || !view) {
+        return nullptr;
+    }
+    IContextMenu* menu = nullptr;
+    HRESULT hr = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(&menu));
+    view->Release();
+    if (FAILED(hr) || !menu) {
+        Wh_Log(L"background menu: no menu from Explorer's view, hr=0x%08lX", hr);
+        return nullptr;
+    }
+    return menu;
+}
+
+// The rows under the quick row, as in Explorer's own menu of an empty space: View (with Columns, checked), Sort by,
+// Group by, New and what else Explorer and other programs put there. What the quick row has is left out.
+void AddBackgroundRows(WindowState* state, MenuBuilder& builder) {
+    ContextMenuState* context = state->context.get();
+    IContextMenu* menu = BackgroundShellMenu(state, context->column);
+    if (!menu) {
+        return;
+    }
+    HMENU hmenu = CreatePopupMenu();
+    HRESULT hr = menu->QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL);
+    if (FAILED(hr)) {
+        DestroyMenu(hmenu);
+        menu->Release();
+        Wh_Log(L"background menu: QueryContextMenu hr=0x%08lX", hr);
+        return;
+    }
+    context->menu = menu;
+    context->hmenu = hmenu;
+    context->background = true;
+    int count = GetMenuItemCount(hmenu);
+    int submenusAfterView = -1;  // Sort by and Group by follow View.
+    struct PendingRow {
+        MenuRowSpec spec;
+        bool separatorBefore = false;
+        bool isNew = false;
+        bool isCustomize = false;
+    };
+    std::vector<PendingRow> rows;
+    bool pendingSeparator = false;
+    for (int i = 0; i < count && i < 60; i++) {
+        MENUITEMINFOW info;
+        std::wstring text = MenuText(hmenu, i, &info);
+        if (info.fType & MFT_SEPARATOR) {
+            pendingSeparator = true;
+            continue;
+        }
+        if (text.empty()) {
+            continue;
+        }
+        wchar_t verb[260] = L"";
+        if (!info.hSubMenu) {
+            menu->GetCommandString(info.wID - context->idFirst, GCS_VERBW, nullptr, (char*)verb, ARRAYSIZE(verb));
+            verb[ARRAYSIZE(verb) - 1] = 0;
+        }
+        if (!_wcsicmp(verb, L"paste") || !_wcsicmp(verb, L"refresh") || !_wcsicmp(verb, L"properties")) {
+            continue;  // In the quick row.
+        }
+        if (!_wcsicmp(verb, L"addnetworkplace")) {
+            continue;  // Not in Explorer's own modern menu either.
+        }
+        MenuRowSpec spec;
+        spec.text = text;
+        spec.enabled = !(info.fState & (MFS_DISABLED | MFS_GRAYED));
+        spec.icon = OfficialIconName(verb);
+        if (info.hSubMenu) {
+            InitSubmenu(state, info.hSubMenu, i);
+            bool isView = LayoutSubmenuShape(info.hSubMenu);
+            muxc::MenuFlyout sub;
+            // The View list has no check mark: Columns is the layout shown, and Explorer's own mark would be on another.
+            FillFlyoutItems(state, info.hSubMenu, sub.Items(), 1, nullptr, isView);
+            if (sub.Items().Size() == 0) {
+                continue;
+            }
+            auto setIcon = [](muxc::MenuFlyoutItemBase const& base, const wchar_t* file) {
+                auto item = base.try_as<muxc::MenuFlyoutItem>();
+                if (!item) {
+                    return;
+                }
+                if (mux::UIElement icon = OfficialIcon(file, 16)) {
+                    item.Icon(icon.as<muxc::IconElement>());
+                }
+            };
+            if (isView) {
+                spec.icon = L"View";
+                spec.glyph = L"";
+                submenusAfterView = 0;
+                // Explorer's own icons, two-tone, in the order of its layouts, then Expand and Collapse all groups.
+                static const wchar_t* layoutIcons[8] = {
+                    L"windows.iconsize.extralarge", L"windows.iconsize.large", L"windows.iconsize.medium",
+                    L"windows.iconsize.smallicon",  L"windows.iconsize.list",  L"windows.iconsize.details",
+                    L"windows.iconsize.tile",       L"windows.iconsize.content"};
+                auto items = sub.Items();
+                for (int k = 0; k < 8 && k < (int)items.Size(); k++) {
+                    context->layoutIds.insert(GetMenuItemID(info.hSubMenu, k));
+                    setIcon(items.GetAt(k), layoutIcons[k]);
+                    if (auto item = items.GetAt(k).try_as<muxc::MenuFlyoutItem>()) {
+                        item.KeyboardAcceleratorTextOverride(LayoutShortcutText(k + 1));
+                    }
+                }
+                int after = 0;
+                for (uint32_t k = 8; k < items.Size(); k++) {
+                    if (items.GetAt(k).try_as<muxc::MenuFlyoutSeparator>()) {
+                        continue;
+                    }
+                    setIcon(items.GetAt(k), after == 0 ? L"windows.expandall" : after == 1 ? L"windows.collapseall" : L"");
+                    after++;
+                }
+                muxc::MenuFlyoutItem columns;
+                columns.Text(Str(L"menu.columns"));
+                columns.KeyboardAcceleratorTextOverride(LayoutShortcutText(9));
+                try {
+                    columns.Icon(MakeColumnsIcon());
+                } catch (...) {
+                }
+                auto token = columns.Click([](Inspectable const&, mux::RoutedEventArgs const&) {
+                    WindowState* open = StateForThisThread(false);  // Columns is on already: the menu just closes.
+                    if (open && open->context && open->context->flyout) {
+                        open->context->flyout.Hide();
+                    }
+                });
+                context->hooks.emplace_back(columns, token);
+                items.InsertAt(8 < items.Size() ? 8 : items.Size(), columns);
+            } else if (submenusAfterView == 0) {
+                spec.icon = L"SortBy";
+                spec.glyph = L"";
+                submenusAfterView = 1;
+                LabelsAddTagsEntry(state, sub.Items(), false);
+            } else if (submenusAfterView == 1) {
+                spec.icon = L"windows.groupbycolumn";
+                spec.glyph = L"";
+                submenusAfterView = 2;
+                LabelsAddTagsEntry(state, sub.Items(), true);
+            } else {
+                // New: the submenu that makes a folder.
+                for (int k = 0, n = GetMenuItemCount(info.hSubMenu); k < n && k < 40; k++) {
+                    wchar_t subVerb[260] = L"";
+                    UINT subId = GetMenuItemID(info.hSubMenu, k);
+                    if (subId != (UINT)-1 && subId >= context->idFirst) {
+                        menu->GetCommandString(subId - context->idFirst, GCS_VERBW, nullptr, (char*)subVerb, ARRAYSIZE(subVerb));
+                        subVerb[ARRAYSIZE(subVerb) - 1] = 0;
+                    }
+                    if (!_wcsicmp(subVerb, L"NewFolder")) {
+                        spec.icon = L"windows.newitem";
+                        break;
+                    }
+                }
+            }
+            spec.submenu = sub;
+        } else {
+            UINT id = info.wID;
+            spec.action = [id]() { RunContextCommand(id); };
+            if (!_wcsicmp(verb, L"viewcustomwizard")) {
+                spec.icon = L"windows.customizemenu";
+            } else if (!spec.icon[0]) {
+                spec.custom = MenuItemBitmapIcon(hmenu, i);  // The program's own icon (Terminal, an editor).
+            }
+        }
+        PendingRow row;
+        row.isNew = spec.icon == L"windows.newitem";
+        row.isCustomize = !_wcsicmp(verb, L"viewcustomwizard");
+        row.spec = std::move(spec);
+        row.separatorBefore = pendingSeparator;
+        pendingSeparator = false;
+        rows.push_back(std::move(row));
+    }
+    // New goes right above "Customize this folder", in its group.
+    auto newRow = std::find_if(rows.begin(), rows.end(), [](PendingRow const& r) { return r.isNew; });
+    auto customize = std::find_if(rows.begin(), rows.end(), [](PendingRow const& r) { return r.isCustomize; });
+    if (newRow != rows.end() && customize != rows.end() && newRow > customize) {
+        PendingRow moved = std::move(*newRow);
+        auto next = rows.erase(newRow);
+        if (next != rows.end() && moved.separatorBefore) {
+            next->separatorBefore = true;
+        }
+        customize = std::find_if(rows.begin(), rows.end(), [](PendingRow const& r) { return r.isCustomize; });
+        moved.separatorBefore = customize->separatorBefore;
+        customize->separatorBefore = false;
+        rows.insert(customize, std::move(moved));
+    }
+    for (auto& row : rows) {
+        if (row.separatorBefore) {
+            builder.separatorWanted = true;
+        }
+        builder.Row(row.spec);
+    }
+}
+
 // Right-click on a column's empty space: the same look as the item menu, a row
 // of quick actions on top and the rest listed below.
 void ShowBackgroundMenu(WindowState* state, Column* column,
@@ -11811,6 +12191,13 @@ void ShowBackgroundMenu(WindowState* state, Column* column,
         };
         header.push_back(std::move(props));
         builder.QuickRow(header);
+    }
+    if (!inArchive) {
+        try {
+            AddBackgroundRows(state, builder);
+        } catch (...) {
+            LogHresult(L"AddBackgroundRows");
+        }
     }
 
     builder.Show(flyout, list, args.GetPosition(list));
@@ -14778,7 +15165,10 @@ void OnTick() {
             state->shownDark = nowDark;
             state->rootGrid.RequestedTheme(nowDark ? mux::ElementTheme::Dark
                                                    : mux::ElementTheme::Light);
-            state->rootGrid.Background(PanelBackground(fileList, nowDark));
+            if (state->source) {
+                SetPanelBackdrop(state->source, g_backgroundMode);
+            }
+            state->rootGrid.Background(g_backgroundMode >= 2 ? Brush(0, 0, 0, 0) : PanelBackground(fileList, nowDark));
             Wh_Log(L"theme changed, panel background taken again");
         }
 
@@ -15075,7 +15465,12 @@ void ShowPanel(WindowState* state) {
         scroller.Content(content);
 
         muxc::Grid root;
-        {
+        bool backdrop = g_backgroundMode >= 2;
+        if (backdrop) {
+            root.Background(Brush(0, 0, 0, 0));
+            state->shownDark = dark;
+            state->shownMode = g_backgroundMode;
+        } else {
             root.Background(PanelBackground(fileList, dark));
             state->shownDark = dark;
             state->shownMode = g_backgroundMode;
@@ -15158,6 +15553,9 @@ void ShowPanel(WindowState* state) {
         source.Initialize(
             winrt::Microsoft::UI::WindowId{(uint64_t)state->topLevel});
         source.Content(root);
+        if (backdrop) {
+            SetPanelBackdrop(source, g_backgroundMode);
+        }
 
         step = L"placing the panel";
         auto bridge = source.SiteBridge();
@@ -17638,7 +18036,6 @@ void RemoveMenuEntry(WindowState* state) {
 }
 
 void PaneMenuSetup(WindowState* state, ItemsVector const& items);  // 10d: the details pane's entry.
-
 void AddMenuEntry(WindowState* state, ItemsVector const& items) {
     try {
         bool columnsOn = g_enabled;
@@ -18228,6 +18625,55 @@ bool CopyTextToClipboard(HWND owner, std::wstring const& text) {
     CloseClipboard();
     return done;
 }
+// The background of the mod's islands other than the Columns panel: the sidebar and the details pane. Each has its own
+// setting, which by default follows the Columns panel's (g_backgroundMode): 0 Explorer's list colour, 1 the theme colour,
+// 2 acrylic, 3 Mica, 4 Mica Alt. Acrylic and Mica are the island's system backdrop, which samples what is behind the window and not
+// Explorer's own controls under the island, so the island follows a translucent Explorer (issue 5).
+
+// The mode an island uses: its own setting, or the Columns panel's when it is "same" (-1).
+int IslandBackgroundMode(int own) {
+    return own < 0 ? g_backgroundMode.load() : own;
+}
+
+// Sets the backdrop of `source` and the background of `grid` for `mode`.
+void IslandBackgroundApply(mux::Hosting::DesktopWindowXamlSource const& source, muxc::Panel const& grid, int mode,
+                           HWND topLevel, bool dark) {
+    SetPanelBackdrop(source, mode);
+    if (mode >= 2) {
+        grid.Background(Brush(0, 0, 0, 0));
+        return;
+    }
+    if (mode == 0) {
+        HWND fileList = topLevel ? FindVisibleChild(topLevel, L"SHELLDLL_DefView") : nullptr;
+        COLORREF sampled = fileList ? SampleListBackground(fileList) : CLR_INVALID;
+        if (sampled != CLR_INVALID) {
+            grid.Background(Brush(255, GetRValue(sampled), GetGValue(sampled), GetBValue(sampled)));
+            return;
+        }
+    }
+    grid.Background(LoadXaml(std::wstring(L"<Grid ") + kXamlNs + L" Background='{ThemeResource SolidBackgroundFillColorBaseBrush}'/>")
+                        .as<muxc::Grid>()
+                        .Background());
+}
+
+// On an island's tick: applies the background again when its mode or the theme changed since it was last set.
+void IslandBackgroundTick(mux::Hosting::DesktopWindowXamlSource const& source, muxc::Panel const& grid, int mode, HWND topLevel,
+                          int* shownMode, bool* shownDark) {
+    if (!source || !grid) {
+        return;
+    }
+    bool dark = IsDarkMode();
+    if (*shownMode == mode && (*shownDark == dark || mode >= 2)) {
+        return;
+    }
+    *shownMode = mode;
+    *shownDark = dark;
+    try {
+        IslandBackgroundApply(source, grid, mode, topLevel, dark);
+    } catch (...) {
+        LogHresult(L"island background");
+    }
+}
 // ---- The details pane ----
 //
 // One pane in place of Explorer's Details and Preview panes. Explorer's own Details pane
@@ -18289,6 +18735,8 @@ struct DetailsPane {
     winrt::Microsoft::UI::Content::DesktopChildSiteBridge bridge{nullptr};
     muxc::Grid root{nullptr};
     muxc::Grid body{nullptr};   // The opaque layer: slides and fades when the pane comes and goes.
+    int bgMode = -99;           // The background mode last applied to the body, and its theme.
+    bool bgDark = false;
     mux::UIElement preview{nullptr};  // The big preview: the only part that slides with the direction.
     mux::UIElement spinner{nullptr};  // Turns in the corner of the card until the real preview is loaded.
     mux::UIElement toggle{nullptr};   // The corner button: thumbnail or preview.
@@ -21337,9 +21785,15 @@ void PaneShow(WindowState* state, DetailsPane* pane, std::wstring const& key, st
         auto inner = pane->inner;
         pane->shownData = data;
         auto page = PaneBuild(*data, pane);
-        auto layer = LoadXaml(std::wstring(L"<Grid ") + kXamlNs + L" Background='{ThemeResource SolidBackgroundFillColorBaseBrush}'/>").as<muxc::Grid>();
+        // Each page has the pane's own background, so a page that fades in covers the one before. Over a system backdrop
+        // (acrylic or Mica) the page is clear, and replaces the one before instead of fading over it.
+        muxc::Grid layer;
+        bool clear = IslandBackgroundMode(g_paneBackground) >= 2;
+        if (!clear && pane->body) {
+            layer.Background(pane->body.Background());
+        }
         layer.Children().Append(page);
-        bool crossfade = g_paneAnim && dx == 0 && inner.Children().Size() > 0;
+        bool crossfade = g_paneAnim && dx == 0 && inner.Children().Size() > 0 && !clear;
         if (!crossfade) {
             inner.Children().Clear();
         }
@@ -21500,6 +21954,7 @@ void PaneCreateIsland(WindowState* state, DetailsPane* pane, RECT const& r) {
     pane->source = source;
     pane->bridge = bridge;
     pane->rect = r;
+    IslandBackgroundTick(source, body, IslandBackgroundMode(g_paneBackground), state->topLevel, &pane->bgMode, &pane->bgDark);
     Wh_Log(L"details pane: island made over the native pane, %ldx%ld at %ld,%ld", r.right - r.left, r.bottom - r.top, r.left, r.top);
 }
 
@@ -21912,6 +22367,20 @@ void DetailsTick() {
                     pane->ticks < 15 || pane->mediaPlayer || pane->dragging;
         RetimeTick(pane->timer, &pane->tickMs, TickIntervalMs(state->topLevel, busy));
         PaneStep(state, state->details);
+        if (pane->source && pane->body && pane->ticks % 20 == 0) {
+            int mode = pane->bgMode;
+            bool dark = pane->bgDark;
+            IslandBackgroundTick(pane->source, pane->body, IslandBackgroundMode(g_paneBackground), state->topLevel, &pane->bgMode,
+                                 &pane->bgDark);
+            if ((mode != pane->bgMode || dark != pane->bgDark) && pane->inner) {
+                // The page on show takes the new background too.
+                for (auto const& child : pane->inner.Children()) {
+                    if (auto layer = child.try_as<muxc::Grid>()) {
+                        layer.Background(pane->bgMode >= 2 ? Brush(0, 0, 0, 0) : pane->body.Background());
+                    }
+                }
+            }
+        }
     } catch (...) {
         static int logged = 0;
         if (logged++ < 5) {
@@ -24144,6 +24613,13 @@ struct LabelsHookedFlyout {
 };
 [[clang::no_destroy]] thread_local std::vector<LabelsHookedFlyout> t_labelsFlyouts;
 
+}  // namespace
+
+// The right-click menu this thread built last, so an entry the mod added in it can close it (10h3).
+[[clang::no_destroy]] thread_local winrt::weak_ref<muxc::CommandBarFlyout> t_lastContextMenu;
+
+namespace {
+
 bool LabelsIsOurs(muxc::AppBarButton const& button) {
     return winrt::unbox_value_or<winrt::hstring>(button.Tag(), L"") == L"ee-labels";
 }
@@ -24250,7 +24726,14 @@ LabelsAppendMenuItem_t LabelsAppendMenuItem_Original;
 // Called for every command that Explorer puts in a menu: the first one of a flyout puts the handler on it.
 void WINAPI LabelsAppendMenuItem_Hook(void* self, void* flyout, void* menuItem) {
     LabelsAppendMenuItem_Original(self, flyout, menuItem);
-    if (!g_labels || g_unloading || !flyout) {
+    if (g_unloading || !flyout) {
+        return;
+    }
+    try {
+        t_lastContextMenu = winrt::make_weak(*(muxc::CommandBarFlyout*)flyout);
+    } catch (...) {
+    }
+    if (!g_labels) {
         return;
     }
     try {
@@ -24704,6 +25187,245 @@ bool LabelsGroupEntries(std::wstring const& folderPath, SortSpec const& spec, Fo
 }
 // The self-test of the Tags values served to Explorer's Sort by and Group by (debug build only): "LABELS GROUP SELFTEST pass"
 // or "LABELS GROUP SELFTEST FAIL <what>".
+// Columns in the View submenu of the right-click menu of a folder's empty space, in both forms of that menu: the
+// modern one (a XAML flyout that FileExplorerExtensions.dll builds, its submenus through MenuFlyoutControl::
+// CreateMenuHelper) and the classic one (a Win32 popup menu, shown with TrackPopupMenu). Without the command bar
+// (Explorer Styler's "No command bar", for one), this is the way to Columns.
+//
+// The View submenu is recognised by its shape, in any language: Explorer's eight layouts, then a separator. Only the
+// checked layout is a radio item. The desktop's View submenu has three sizes only, so it is left alone.
+
+constexpr UINT kContextColumnsId = 0xEE01;  // The classic entry's command; the menu's own are around 0x7900.
+
+// Ctrl+Shift+9 turns Columns on, next to Explorer's own Ctrl+Shift+1 to 8 for its layouts.
+bool ColumnsShortcut(LPMSG msg) {
+    if (!msg || msg->message != WM_KEYDOWN || msg->wParam < '1' || msg->wParam > '9' || !g_enabled || g_unloading) {
+        return false;
+    }
+    if (msg->wParam != '9') {
+        // Ctrl+Shift+1 to 8 in Columns: Explorer's own layouts. Columns steps aside and Explorer's view takes the layout.
+        if (GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_SHIFT) >= 0 || GetKeyState(VK_MENU) < 0) {
+            return false;
+        }
+        WindowState* state = StateForThisThread(false);
+        if (!state || !state->on) {
+            return false;
+        }
+        static const struct {
+            FOLDERVIEWMODE mode;
+            int size;
+        } layouts[8] = {{FVM_ICON, 256}, {FVM_ICON, 96},   {FVM_ICON, 48}, {FVM_SMALLICON, 16},
+                        {FVM_LIST, 16},  {FVM_DETAILS, 16}, {FVM_TILE, 48}, {FVM_CONTENT, 32}};
+        int index = (int)(msg->wParam - '1');
+        Wh_Log(L"layout %d chosen with Ctrl+Shift in Columns", index + 1);
+        LeaveColumns(state);
+        RememberColumns(false);
+        if (IShellBrowser* browser = BrowserOf(state->topLevel)) {
+            if (IFolderView* view = FolderViewOf(browser)) {
+                IFolderView2* view2 = nullptr;
+                if (SUCCEEDED(view->QueryInterface(IID_PPV_ARGS(&view2))) && view2) {
+                    view2->SetViewModeAndIconSize(layouts[index].mode, layouts[index].size);
+                    view2->Release();
+                }
+                view->Release();
+            }
+        }
+        return true;
+    }
+    if (GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_SHIFT) >= 0 || GetKeyState(VK_MENU) < 0) {
+        return false;
+    }
+    WindowState* state = StateForThisThread(false);
+    if (!state) {
+        return false;
+    }
+    if (!state->on) {
+        Wh_Log(L"Columns chosen with Ctrl+Shift+9");
+        ChooseColumns(state);
+        if (state->on) {
+            RememberColumns(true);
+        }
+    }
+    return true;
+}
+
+// The shortcut hint of the Columns entry, in the words of the entry before it ("Ctrl+Maj+8" gives "Ctrl+Maj+9").
+winrt::hstring ColumnsShortcutHint(mux::Controls::MenuFlyoutItemBase const& before) {
+    std::wstring hint = LayoutShortcutText(9);
+    try {
+        if (auto item = before.try_as<muxc::MenuFlyoutItem>()) {
+            std::wstring text(item.KeyboardAcceleratorTextOverride());
+            if (!text.empty() && text.back() == L'8') {
+                text.back() = L'9';
+                hint = text;
+            }
+        }
+    } catch (...) {
+    }
+    return winrt::hstring{hint};
+}
+
+// ---- Modern menu ----
+
+using ContextCreateMenuHelper_t = void(WINAPI*)(void* self, void* flyout, void* items);
+ContextCreateMenuHelper_t ContextCreateMenuHelper_Original;
+
+void WINAPI ContextCreateMenuHelper_Hook(void* self, void* flyout, void* items) {
+    ContextCreateMenuHelper_Original(self, flyout, items);
+    if (!g_enabled || g_unloading || !flyout) {
+        return;
+    }
+    try {
+        WindowState* state = StateForThisThread(false);
+        if (!state) {
+            return;  // Not a File Explorer window's thread (the desktop's menu, for one).
+        }
+        auto& menu = *(muxc::MenuFlyout*)flyout;
+        auto list = menu.Items();
+        // A folder that is not grouped has nothing after the eight layouts.
+        if (list.Size() < 8 || (list.Size() > 8 && !list.GetAt(8).try_as<muxc::MenuFlyoutSeparator>())) {
+            return;
+        }
+        winrt::hstring group;
+        for (uint32_t i = 0; i < 8; i++) {
+            auto item = list.GetAt(i);
+            if (item.try_as<muxc::MenuFlyoutSeparator>() || item.try_as<muxc::MenuFlyoutSubItem>()) {
+                return;
+            }
+            if (auto radio = item.try_as<muxc::RadioMenuFlyoutItem>()) {
+                group = radio.GroupName();
+            }
+        }
+        if (group.empty()) {
+            return;  // No checked layout: not the View submenu.
+        }
+        muxc::RadioMenuFlyoutItem entry;
+        entry.Text(Str(L"menu.columns"));
+        entry.GroupName(group);
+        entry.Icon(MakeColumnsIcon());
+        entry.IsChecked(state->on);
+        entry.KeyboardAcceleratorTextOverride(ColumnsShortcutHint(list.GetAt(7)));
+        auto weakMenu = winrt::make_weak(menu);
+        Keep(entry, entry.Click(winrt::auto_revoke, [weakMenu](Inspectable const&, mux::RoutedEventArgs const&) {
+            // Explorer's own entries close the menu themselves; this one does it too.
+            try {
+                if (auto submenu = weakMenu.get()) {
+                    submenu.Hide();
+                }
+                if (auto bar = t_lastContextMenu.get()) {
+                    bar.Hide();
+                }
+            } catch (...) {
+            }
+            WindowState* now = StateForThisThread(false);
+            if (now && !g_unloading) {
+                Wh_Log(L"Columns chosen in the right-click menu");
+                ChooseColumns(now);
+                if (now->on) {
+                    RememberColumns(true);
+                }
+            }
+        }));
+        list.InsertAt(8, entry);
+    } catch (...) {
+        LogHresult(L"ContextCreateMenuHelper_Hook");
+    }
+}
+
+// ---- Classic menu ----
+
+// The View submenu among the menu's top-level entries, or null.
+HMENU ContextFindViewSubmenu(HMENU menu) {
+    int count = GetMenuItemCount(menu);
+    for (int i = 0; i < count && i < 40; i++) {
+        HMENU sub = GetSubMenu(menu, i);
+        if (LayoutSubmenuShape(sub)) {
+            return sub;
+        }
+    }
+    return nullptr;
+}
+
+// Puts the entry in, when the menu is a File Explorer window's and has the View submenu. Returns the submenu.
+HMENU ContextAddClassicEntry(HMENU menu, UINT flags, WindowState** stateOut) {
+    *stateOut = nullptr;
+    if (!g_enabled || g_unloading || !menu || !(flags & TPM_RETURNCMD)) {
+        return nullptr;  // Without TPM_RETURNCMD the command would go to the window, which does not know it.
+    }
+    WindowState* state = StateForThisThread(false);
+    if (!state) {
+        return nullptr;
+    }
+    HMENU view = ContextFindViewSubmenu(menu);
+    if (!view || GetMenuState(menu, kContextColumnsId, MF_BYCOMMAND) != (UINT)-1) {
+        return nullptr;
+    }
+    std::wstring text = Str(L"menu.columns");
+    MENUITEMINFOW item = {sizeof(item)};
+    item.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STRING | MIIM_STATE;
+    item.fType = MFT_STRING | MFT_RADIOCHECK;
+    item.fState = state->on ? MFS_CHECKED : 0;
+    item.wID = kContextColumnsId;
+    item.dwTypeData = text.data();
+    if (!InsertMenuItemW(view, 8, TRUE, &item)) {
+        return nullptr;
+    }
+    *stateOut = state;
+    return view;
+}
+
+// After the menu closed: the entry is taken out again, and when it was chosen, Columns is turned on once the menu's
+// caller is done (Explorer never sees the command).
+BOOL ContextAfterClassic(HMENU view, WindowState* state, BOOL result) {
+    if (!view) {
+        return result;
+    }
+    DeleteMenu(view, kContextColumnsId, MF_BYCOMMAND);
+    if ((UINT)result != kContextColumnsId) {
+        return result;
+    }
+    Wh_Log(L"Columns chosen in the classic right-click menu");
+    try {
+        if (state->queue) {
+            state->queue.TryEnqueue([]() {
+                WindowState* now = StateForThisThread(false);
+                if (now && !g_unloading) {
+                    ChooseColumns(now);
+                    if (now->on) {
+                        RememberColumns(true);
+                    }
+                }
+            });
+        }
+    } catch (...) {
+    }
+    return 0;
+}
+
+using ContextTrackPopupMenu_t = BOOL(WINAPI*)(HMENU, UINT, int, int, int, HWND, const RECT*);
+ContextTrackPopupMenu_t ContextTrackPopupMenu_Original;
+BOOL WINAPI ContextTrackPopupMenu_Hook(HMENU menu, UINT flags, int x, int y, int reserved, HWND owner, const RECT* rect) {
+    WindowState* state = nullptr;
+    HMENU view = ContextAddClassicEntry(menu, flags, &state);
+    BOOL result = ContextTrackPopupMenu_Original(menu, flags, x, y, reserved, owner, rect);
+    return ContextAfterClassic(view, state, result);
+}
+
+using ContextTrackPopupMenuEx_t = BOOL(WINAPI*)(HMENU, UINT, int, int, HWND, LPTPMPARAMS);
+ContextTrackPopupMenuEx_t ContextTrackPopupMenuEx_Original;
+BOOL WINAPI ContextTrackPopupMenuEx_Hook(HMENU menu, UINT flags, int x, int y, HWND owner, LPTPMPARAMS params) {
+    WindowState* state = nullptr;
+    HMENU view = ContextAddClassicEntry(menu, flags, &state);
+    BOOL result = ContextTrackPopupMenuEx_Original(menu, flags, x, y, owner, params);
+    return ContextAfterClassic(view, state, result);
+}
+
+void ContextInstallClassicHooks() {
+    bool popup = WindhawkUtils::SetFunctionHook(TrackPopupMenu, ContextTrackPopupMenu_Hook, &ContextTrackPopupMenu_Original);
+    bool popupEx =
+        WindhawkUtils::SetFunctionHook(TrackPopupMenuEx, ContextTrackPopupMenuEx_Hook, &ContextTrackPopupMenuEx_Original);
+    Wh_Log(L"right-click menu: classic menu hooks %d %d", popup ? 1 : 0, popupEx ? 1 : 0);
+}
 // The Sort and Group by menus of the command bar list the Tags property under Windows' own name for it ("Mots clés" in French,
 // "Tags" in English), where Explorer's other menus and this mod say "Étiquettes" / "Tags". Its entries are renamed to the mod's
 // name each time the menu opens. The menu is found from the button named SortAndGroupButton on the ticks of a new window.
@@ -24832,6 +25554,88 @@ void LabelsRestoreSortMenu() {
     }
     t_labelsSortMenu = nullptr;
 }
+
+// The Sort by and Group by lists of the menu of a column's empty space (08) come from Explorer's own menu, which lists Tags only
+// when that column is shown; the toolbar's always do. A Tags entry is put in, under the mod's name, checked when it is the sort or
+// the grouping now, and choosing it sorts or groups Explorer's view by it, which the columns follow.
+void LabelsAddTagsEntry(WindowState* state, winrt::Windows::Foundation::Collections::IVector<muxc::MenuFlyoutItemBase> const& items,
+                        bool group) {
+    if (!g_labels || !g_labelsGroup || g_unloading) {
+        return;
+    }
+    std::wstring const& original = LabelsKeywordsName();
+    std::wstring ours = Str(L"labels.menu");
+    for (auto const& base : items) {
+        if (auto item = base.try_as<muxc::MenuFlyoutItem>()) {
+            std::wstring text(item.Text());
+            if ((!original.empty() && text == original) || text == ours) {
+                item.Text(ours);  // Explorer listed it: only its name changes.
+                return;
+            }
+        }
+    }
+    bool on = false;
+    if (IShellBrowser* browser = BrowserOf(state->topLevel)) {
+        SortSpec spec;
+        if (ReadSortSpec(browser, &spec)) {
+            on = group ? spec.grouped && IsEqualPropertyKey(spec.groupKey, PKEY_Keywords)
+                       : !spec.columns.empty() && IsEqualPropertyKey(spec.columns[0].propkey, PKEY_Keywords);
+        }
+    }
+    muxc::MenuFlyoutItem entry{nullptr};
+    if (on) {
+        muxc::RadioMenuFlyoutItem radio;
+        radio.GroupName(L"ee-tags");
+        radio.IsChecked(true);
+        entry = radio;
+    } else {
+        entry = muxc::MenuFlyoutItem();
+    }
+    entry.Text(ours);
+    Keep(entry, entry.Click(winrt::auto_revoke, [group](Inspectable const&, mux::RoutedEventArgs const&) {
+        WindowState* now = StateForThisThread(false);
+        if (!now || g_unloading) {
+            return;
+        }
+        if (now->context && now->context->flyout) {
+            now->context->flyout.Hide();
+        }
+        IShellBrowser* browser = BrowserOf(now->topLevel);
+        IFolderView* view = browser ? FolderViewOf(browser) : nullptr;
+        if (!view) {
+            return;
+        }
+        now->specBeforeMenu = SortSpec{};
+        ReadSortSpec(browser, &now->specBeforeMenu);
+        IFolderView2* view2 = nullptr;
+        if (SUCCEEDED(view->QueryInterface(IID_PPV_ARGS(&view2))) && view2) {
+            HRESULT hr;
+            if (group) {
+                hr = view2->SetGroupBy(PKEY_Keywords, TRUE);
+            } else {
+                SORTCOLUMN column = {PKEY_Keywords, SORT_ASCENDING};
+                hr = view2->SetSortColumns(&column, 1);
+            }
+            Wh_Log(L"%s by tags from the column menu, hr=0x%08lX", group ? L"grouped" : L"sorted", hr);
+            view2->Release();
+        }
+        view->Release();
+        if (now->on) {
+            ULONGLONG at = GetTickCount64();
+            now->specCheckAt = at + 300;
+            now->postActionAt = at + 150;
+        }
+    }));
+    // With the properties, before the first separator (the order and "More..." come after).
+    uint32_t at = items.Size();
+    for (uint32_t i = 0; i < items.Size(); i++) {
+        if (items.GetAt(i).try_as<muxc::MenuFlyoutSeparator>()) {
+            at = i;
+            break;
+        }
+    }
+    items.InsertAt(at, entry);
+}
 // Sidebar: the mod's own navigation pane. A XAML island placed over Explorer's navigation pane (the details pane does the same
 // on its side): Explorer keeps the space, the splitter and the View > Show > Navigation pane toggle, and the native tree stays
 // alive under the island. Three sections, Favorites, Locations and Tags, each with a header that collapses it.
@@ -24881,12 +25685,19 @@ struct SidebarPanel {
     muxc::StackPanel host{nullptr};
     HWND pane = nullptr;      // The visible native pane the island sits on.
     RECT rect{};              // Where the island is, in the window's client coordinates.
+    int passWidth = 0;        // The strip at its right edge over Explorer's own splitter (pixels).
+    LONG splitX = 0;          // Where that splitter starts, in screen pixels.
+    bool uncovered = false;   // A drag on the splitter: the island leaves it free while it lasts, so Explorer resizes.
+    muxc::Border grip{nullptr};  // The strip over Explorer's splitter, with the resize cursor.
     bool shown = false;
     bool built = false;
     int tickMs = 60;
     unsigned ticks = 0;
     ULONGLONG iconSide = 0;   // The icon size (pixels) the rows asked for.
     bool dark = false;        // The theme the tag icons were last made for.
+    muxc::Grid background{nullptr};  // The layer under the rows: its colour, or clear over a system backdrop.
+    int bgMode = -99;         // The background mode last applied, and its theme.
+    bool bgDark = false;
     struct Section {
         std::wstring key;
         muxc::StackPanel body{nullptr};
@@ -25517,6 +26328,8 @@ muxc::StackPanel SidebarMakeBody(std::wstring const& key, bool collapsed) {
     return body;
 }
 
+void SidebarMakeEdge(WindowState* state, SidebarPanel* panel, muxc::Grid const& root);
+
 void SidebarBuild(WindowState* state, SidebarPanel* panel) {
     muxc::StackPanel host;
     host.Orientation(muxc::Orientation::Vertical);
@@ -25647,16 +26460,19 @@ void SidebarBuild(WindowState* state, SidebarPanel* panel) {
     auto background = LoadXaml(std::wstring(L"<Grid ") + kXamlNs + L" Background='{ThemeResource SolidBackgroundFillColorBaseBrush}'/>").as<muxc::Grid>();
     background.Children().Append(scroller);
     root.Children().Append(background);
+    panel->background = background;
     muxc::Canvas overlay;
     overlay.IsHitTestVisible(false);
     root.Children().Append(overlay);
     panel->overlay = overlay;
+    SidebarMakeEdge(state, panel, root);
 
     auto source = mux::Hosting::DesktopWindowXamlSource();
     source.Initialize(winrt::Microsoft::UI::WindowId{(uint64_t)state->topLevel});
     source.Content(root);
     panel->source = source;
     panel->bridge = source.SiteBridge();
+    IslandBackgroundTick(source, background, IslandBackgroundMode(g_sidebarBackground), state->topLevel, &panel->bgMode, &panel->bgDark);
     g_sidebarWindowLocal = (HWND)panel->bridge.WindowId().Value;
     SidebarRegisterDrop(state, panel);
     panel->built = true;
@@ -25672,22 +26488,90 @@ BOOL CALLBACK SidebarFindPaneProc(HWND hwnd, LPARAM lParam) {
     return TRUE;
 }
 
-// The rectangle of the visible navigation pane, in the window's client coordinates. False when none is visible.
+// The rectangle of the visible navigation pane, in the window's client coordinates, widened over Explorer's splitter up to
+// the file area, so the gap between the two (painted by Explorer, opaque) does not show beside a translucent sidebar. False
+// when no pane is visible.
 bool SidebarPaneRect(WindowState* state, SidebarPanel* panel, RECT* rect) {
     HWND found = nullptr;
     EnumChildWindows(state->topLevel, SidebarFindPaneProc, (LPARAM)&found);
     if (!found || !GetWindowRect(found, rect)) {
         return false;
     }
+    panel->passWidth = 0;
+    RECT view;
+    HWND fileArea = FindVisibleChild(state->topLevel, L"SHELLDLL_DefView");
+    if (fileArea && GetWindowRect(fileArea, &view) && view.left > rect->right && view.left - rect->right <= 24 &&
+        view.top < rect->bottom && view.bottom > rect->top) {
+        panel->passWidth = view.left - rect->right;
+        panel->splitX = rect->right;
+        rect->right = view.left;
+    }
+    // The same on the left: Explorer leaves a margin between the tab's edge and the tree.
+    RECT tab;
+    HWND tabWindow = FindVisibleChild(state->topLevel, L"ShellTabWindowClass");
+    if (tabWindow && GetWindowRect(tabWindow, &tab) && tab.left < rect->left && rect->left - tab.left <= 24) {
+        Wh_Log(L"sidebar: covering %ld px left of the navigation pane", rect->left - tab.left);
+        rect->left = tab.left;
+    }
     MapWindowPoints(nullptr, state->topLevel, (POINT*)rect, 2);
     panel->pane = found;
     return rect->right > rect->left && rect->bottom > rect->top;
+}
+
+// The sidebar's right edge: a thin divider that always shows, and over Explorer's splitter (which the island covers, so
+// its own borders never show) a grip. A press on the grip lets the island step back off the splitter and presses again
+// with real input, so the splitter takes the drag and Explorer resizes the pane; the island covers it again on release.
+void SidebarMakeEdge(WindowState* state, SidebarPanel* panel, muxc::Grid const& root) {
+    auto divider = SidebarThemedBorder(L"DividerStrokeColorDefaultBrush");
+    divider.Width(1);
+    divider.HorizontalAlignment(mux::HorizontalAlignment::Right);
+    divider.VerticalAlignment(mux::VerticalAlignment::Stretch);
+    divider.IsHitTestVisible(false);
+    root.Children().Append(divider);
+    muxc::Border grip;
+    grip.HorizontalAlignment(mux::HorizontalAlignment::Right);
+    grip.VerticalAlignment(mux::VerticalAlignment::Stretch);
+    grip.Width(0);
+    grip.Background(Brush(0, 0, 0, 0));
+    try {
+        grip.as<mux::IUIElementProtected>().ProtectedCursor(winrt::Microsoft::UI::Input::InputSystemCursor::Create(
+            winrt::Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast));
+    } catch (...) {
+    }
+    Keep(grip, grip.PointerPressed(winrt::auto_revoke, [state](Inspectable const&, mux::Input::PointerRoutedEventArgs const& args) {
+        SidebarPanel* panel = state->sidebar;
+        if (!panel || panel->passWidth <= 0 || !panel->bridge || panel->uncovered) {
+            return;
+        }
+        if (args.Pointer().PointerDeviceType() != winrt::Microsoft::UI::Input::PointerDeviceType::Mouse) {
+            return;
+        }
+        args.Handled(true);
+        panel->uncovered = true;
+        RECT r = panel->rect;
+        r.right -= panel->passWidth;
+        panel->bridge.MoveAndResize(winrt::Windows::Graphics::RectInt32{r.left, r.top, r.right - r.left, r.bottom - r.top});
+        panel->rect = r;
+        // The press again, now on the splitter: up, then down, where the pointer is.
+        INPUT input[2] = {};
+        input[0].type = INPUT_MOUSE;
+        input[0].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        input[1].type = INPUT_MOUSE;
+        input[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        SendInput(2, input, sizeof(INPUT));
+    }));
+    root.Children().Append(grip);
+    panel->grip = grip;
 }
 
 void SidebarPlace(SidebarPanel* panel, RECT const& r) {
     panel->bridge.MoveAndResize(winrt::Windows::Graphics::RectInt32{r.left, r.top, r.right - r.left, r.bottom - r.top});
     panel->bridge.Show();
     SetWindowPos((HWND)panel->bridge.WindowId().Value, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (panel->grip) {
+        double scale = GetDpiForWindow((HWND)panel->bridge.WindowId().Value) / 96.0;
+        panel->grip.Width(panel->passWidth > 0 && !panel->uncovered ? panel->passWidth / (scale > 0 ? scale : 1.0) + 2 : 0.0);
+    }
     panel->rect = r;
     panel->shown = true;
 }
@@ -25761,6 +26645,10 @@ void SidebarTick() {
             }
             return;
         }
+        if (panel->built && panel->ticks % 20 == 0) {
+            IslandBackgroundTick(panel->source, panel->background, IslandBackgroundMode(g_sidebarBackground), state->topLevel,
+                                 &panel->bgMode, &panel->bgDark);
+        }
         if (!panel->built) {
             SidebarBuild(state, panel);
         }
@@ -25771,6 +26659,25 @@ void SidebarTick() {
                 panel->shown = false;
             }
             return;
+        }
+        if (panel->passWidth > 0) {
+            // Explorer's splitter is under the island's right edge; during a drag on it the island stays back (see the grip).
+            if (panel->uncovered) {
+                // Once the splitter holds the mouse (its drag has started), the island can cover it again: the drag
+                // follows the capture, not what is drawn. Or the drag is over.
+                HWND captured = GetCapture();
+                bool splitterHolds = captured && GetAncestor(captured, GA_ROOT) == state->topLevel &&
+                                     captured != (HWND)panel->bridge.WindowId().Value &&
+                                     GetParent(captured) != (HWND)panel->bridge.WindowId().Value;
+                if (splitterHolds || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+                    panel->uncovered = false;
+                }
+            }
+            if (panel->uncovered) {
+                r.right -= panel->passWidth;
+            }
+        } else {
+            panel->uncovered = false;
         }
         if (!panel->shown || memcmp(&r, &panel->rect, sizeof(r)) != 0) {
             SidebarPlace(panel, r);
@@ -25856,6 +26763,7 @@ void ReleaseSidebar(WindowState* state) {
             }
         }
         panel->sections.clear();
+        panel->grip = nullptr;
         panel->tagRows.clear();
         SidebarRevokeDrop(panel);
         panel->locationMarks.clear();
@@ -30286,9 +31194,14 @@ void EntryTick() {
                 }
                 StopEntry(state);
             }
-        } else if (state->entryTries >= 100) {
-            Wh_Log(L"no visible file list within 5 s, not restoring Columns");
-            StopEntry(state);
+        } else if (state->entryTries == 100) {
+            // No folder view yet (a page that is not a folder, such as Home on some builds, or a slow start): the restore
+            // keeps waiting for the first folder the window shows, at a slower pace (issue 6).
+            Wh_Log(L"no visible file list within 5 s, Columns will be restored when a folder is shown");
+            try {
+                state->entryTimer.Interval(std::chrono::milliseconds(400));
+            } catch (...) {
+            }
         }
     } catch (...) {
         LogHresult(L"EntryTick");
@@ -30325,6 +31238,10 @@ void OnTabCreated(HWND tab) {
     state->entryTries = 0;
     state->restoreSettle = 0;
     if (state->entryTimer && !state->entryStopped) {
+        try {
+            state->entryTimer.Interval(std::chrono::milliseconds(50));  // It may have slowed down, waiting for a folder.
+        } catch (...) {
+        }
         return;  // Still running. It waits for this tab now.
     }
     try {
@@ -30649,7 +31566,12 @@ void HookExtensions(HMODULE module) {
          &LabelsAppendMenuItem_Original,
          LabelsAppendMenuItem_Hook,
          true},
+        {{LR"(private: void __cdecl winrt::FileExplorerExtensions::implementation::MenuFlyoutControl::CreateMenuHelper(struct winrt::Microsoft::UI::Xaml::Controls::MenuFlyout &,struct winrt::Windows::Foundation::Collections::IVectorView<struct winrt::WindowsUdk::UI::MenuItem>))"},
+         &ContextCreateMenuHelper_Original,
+         ContextCreateMenuHelper_Hook,
+         true},
     };
+    ContextInstallClassicHooks();
     if (!WindhawkUtils::SetFunctionHook(TranslateAcceleratorW, TranslateAcceleratorW_Hook,
                                         &TranslateAcceleratorW_Original)) {
         Wh_Log(L"could not hook TranslateAcceleratorW, Backspace in the rename box may not work");
@@ -30661,7 +31583,8 @@ void HookExtensions(HMODULE module) {
     Wh_Log(L"HookSymbols returned %d, PointerPressedHandler=%p, Wave1=%p, InvokeMenuItem=%p",
         ok ? 1 : 0, (void*)PointerPressed_Original,
         (void*)PointerPressedWave1_Original, (void*)InvokeMenuItem_Original);
-    Wh_Log(L"OnDpiChanged=%p, labels menu hook=%p", (void*)DpiChanged_Original, (void*)LabelsAppendMenuItem_Original);
+    Wh_Log(L"OnDpiChanged=%p, labels menu hook=%p, right-click View hook=%p", (void*)DpiChanged_Original,
+           (void*)LabelsAppendMenuItem_Original, (void*)ContextCreateMenuHelper_Original);
     g_hooked = PointerPressed_Original || PointerPressedWave1_Original ||
                DpiChanged_Original;
 }
@@ -30917,7 +31840,10 @@ void LoadSettings() {
     g_desktopRealOnly = SettingBool(L"desktopRealOnly");
     {
         std::wstring mode = SettingText(L"background");
-        g_backgroundMode = mode == L"theme" ? 1 : 0;
+        g_backgroundMode = mode == L"theme" ? 1 : mode == L"acrylic" ? 2 : mode == L"mica" ? 3 : mode == L"micaAlt" ? 4 : 0;
+        auto own = [](std::wstring const& m) { return m == L"explorer" ? 0 : m == L"theme" ? 1 : m == L"acrylic" ? 2 : m == L"mica" ? 3 : m == L"micaAlt" ? 4 : -1; };
+        g_sidebarBackground = own(SettingText(L"sidebarBackground"));
+        g_paneBackground = own(SettingText(L"paneBackground"));
     }
     g_styleVersion++;
     int minWidth = SettingInt(L"minWidth");

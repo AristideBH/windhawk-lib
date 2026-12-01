@@ -155,7 +155,9 @@ std::atomic<bool> g_rememberWidth{true};
 std::atomic<bool> g_rememberLayout{true};
 std::atomic<bool> g_remoteMarks{true};   // Fixed: the marks of cloud, network and device items.
 std::atomic<bool> g_desktopRealOnly{false};
-std::atomic<int> g_backgroundMode{0};  // 0 Explorer, 1 theme
+std::atomic<int> g_backgroundMode{0};  // 0 Explorer, 1 theme, 2 acrylic, 3 Mica, 4 Mica Alt
+std::atomic<int> g_sidebarBackground{-1};  // The same, or -1 for the Columns panel's
+std::atomic<int> g_paneBackground{-1};     // The same for the details pane
 std::atomic<int> g_styleVersion{0};
 std::atomic<int> g_minWidth{160};
 std::atomic<int> g_maxWidth{420};

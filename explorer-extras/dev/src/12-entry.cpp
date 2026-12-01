@@ -67,7 +67,10 @@ void LoadSettings() {
     g_desktopRealOnly = SettingBool(L"desktopRealOnly");
     {
         std::wstring mode = SettingText(L"background");
-        g_backgroundMode = mode == L"theme" ? 1 : 0;
+        g_backgroundMode = mode == L"theme" ? 1 : mode == L"acrylic" ? 2 : mode == L"mica" ? 3 : mode == L"micaAlt" ? 4 : 0;
+        auto own = [](std::wstring const& m) { return m == L"explorer" ? 0 : m == L"theme" ? 1 : m == L"acrylic" ? 2 : m == L"mica" ? 3 : m == L"micaAlt" ? 4 : -1; };
+        g_sidebarBackground = own(SettingText(L"sidebarBackground"));
+        g_paneBackground = own(SettingText(L"paneBackground"));
     }
     g_styleVersion++;
     int minWidth = SettingInt(L"minWidth");

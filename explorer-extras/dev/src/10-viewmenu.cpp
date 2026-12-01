@@ -66,7 +66,6 @@ void RemoveMenuEntry(WindowState* state) {
 }
 
 void PaneMenuSetup(WindowState* state, ItemsVector const& items);  // 10d: the details pane's entry.
-
 void AddMenuEntry(WindowState* state, ItemsVector const& items) {
     try {
         bool columnsOn = g_enabled;

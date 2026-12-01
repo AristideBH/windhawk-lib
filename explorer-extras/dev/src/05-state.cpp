@@ -295,6 +295,10 @@ struct ContextMenuState {
     std::vector<Pidl> genericChildren;
     std::function<void()> afterCommand;
     bool insideArchive = false;  // The items are inside an archive that is being browsed.
+    // The menu of a column's empty space, from Explorer's own view (View, Sort by, Group by, New): its commands are followed
+    // like the toolbar's, and one of Explorer's eight layouts leaves Columns.
+    bool background = false;
+    std::set<UINT> layoutIds;
     muxc::Primitives::FlyoutBase flyout{nullptr};
     winrt::event_token closedToken{};
     std::vector<std::pair<muxc::MenuFlyoutItem, winrt::event_token>> hooks;
@@ -670,6 +674,27 @@ void RetimeTick(mud::DispatcherQueueTimer const& timer, int* current, int wanted
 
 mux::Media::SolidColorBrush Brush(uint8_t a, uint8_t r, uint8_t g, uint8_t b) {
     return mux::Media::SolidColorBrush(winrt::Windows::UI::Color{a, r, g, b});
+}
+
+// Acrylic, Mica or Mica Alt: the panel's island gets that system backdrop, which samples what is behind the window (not Explorer's
+// own list under the panel), so it follows a translucent Explorer such as Windows 11 File Explorer Styler's (issue 5).
+// Another mode takes the backdrop off.
+void SetPanelBackdrop(mux::Hosting::DesktopWindowXamlSource const& source, int mode) {
+    try {
+        if (mode == 3 || mode == 4) {
+            mux::Media::MicaBackdrop mica;
+            if (mode == 4) {
+                mica.Kind(winrt::Microsoft::UI::Composition::SystemBackdrops::MicaKind::BaseAlt);
+            }
+            source.SystemBackdrop(mica);
+        } else if (mode == 2) {
+            source.SystemBackdrop(mux::Media::DesktopAcrylicBackdrop());
+        } else if (source.SystemBackdrop()) {
+            source.SystemBackdrop(nullptr);
+        }
+    } catch (...) {
+        LogHresult(L"panel backdrop");
+    }
 }
 
 // The panel's background, as the setting says.

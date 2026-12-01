@@ -2149,7 +2149,10 @@ void OnTick() {
             state->shownDark = nowDark;
             state->rootGrid.RequestedTheme(nowDark ? mux::ElementTheme::Dark
                                                    : mux::ElementTheme::Light);
-            state->rootGrid.Background(PanelBackground(fileList, nowDark));
+            if (state->source) {
+                SetPanelBackdrop(state->source, g_backgroundMode);
+            }
+            state->rootGrid.Background(g_backgroundMode >= 2 ? Brush(0, 0, 0, 0) : PanelBackground(fileList, nowDark));
             Wh_Log(L"theme changed, panel background taken again");
         }
 
@@ -2447,7 +2450,12 @@ void ShowPanel(WindowState* state) {
         scroller.Content(content);
 
         muxc::Grid root;
-        {
+        bool backdrop = g_backgroundMode >= 2;
+        if (backdrop) {
+            root.Background(Brush(0, 0, 0, 0));
+            state->shownDark = dark;
+            state->shownMode = g_backgroundMode;
+        } else {
             root.Background(PanelBackground(fileList, dark));
             state->shownDark = dark;
             state->shownMode = g_backgroundMode;
@@ -2530,6 +2538,9 @@ void ShowPanel(WindowState* state) {
         source.Initialize(
             winrt::Microsoft::UI::WindowId{(uint64_t)state->topLevel});
         source.Content(root);
+        if (backdrop) {
+            SetPanelBackdrop(source, g_backgroundMode);
+        }
 
         step = L"placing the panel";
         auto bridge = source.SiteBridge();

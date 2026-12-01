@@ -154,3 +154,85 @@ void LabelsRestoreSortMenu() {
     }
     t_labelsSortMenu = nullptr;
 }
+
+// The Sort by and Group by lists of the menu of a column's empty space (08) come from Explorer's own menu, which lists Tags only
+// when that column is shown; the toolbar's always do. A Tags entry is put in, under the mod's name, checked when it is the sort or
+// the grouping now, and choosing it sorts or groups Explorer's view by it, which the columns follow.
+void LabelsAddTagsEntry(WindowState* state, winrt::Windows::Foundation::Collections::IVector<muxc::MenuFlyoutItemBase> const& items,
+                        bool group) {
+    if (!g_labels || !g_labelsGroup || g_unloading) {
+        return;
+    }
+    std::wstring const& original = LabelsKeywordsName();
+    std::wstring ours = Str(L"labels.menu");
+    for (auto const& base : items) {
+        if (auto item = base.try_as<muxc::MenuFlyoutItem>()) {
+            std::wstring text(item.Text());
+            if ((!original.empty() && text == original) || text == ours) {
+                item.Text(ours);  // Explorer listed it: only its name changes.
+                return;
+            }
+        }
+    }
+    bool on = false;
+    if (IShellBrowser* browser = BrowserOf(state->topLevel)) {
+        SortSpec spec;
+        if (ReadSortSpec(browser, &spec)) {
+            on = group ? spec.grouped && IsEqualPropertyKey(spec.groupKey, PKEY_Keywords)
+                       : !spec.columns.empty() && IsEqualPropertyKey(spec.columns[0].propkey, PKEY_Keywords);
+        }
+    }
+    muxc::MenuFlyoutItem entry{nullptr};
+    if (on) {
+        muxc::RadioMenuFlyoutItem radio;
+        radio.GroupName(L"ee-tags");
+        radio.IsChecked(true);
+        entry = radio;
+    } else {
+        entry = muxc::MenuFlyoutItem();
+    }
+    entry.Text(ours);
+    Keep(entry, entry.Click(winrt::auto_revoke, [group](Inspectable const&, mux::RoutedEventArgs const&) {
+        WindowState* now = StateForThisThread(false);
+        if (!now || g_unloading) {
+            return;
+        }
+        if (now->context && now->context->flyout) {
+            now->context->flyout.Hide();
+        }
+        IShellBrowser* browser = BrowserOf(now->topLevel);
+        IFolderView* view = browser ? FolderViewOf(browser) : nullptr;
+        if (!view) {
+            return;
+        }
+        now->specBeforeMenu = SortSpec{};
+        ReadSortSpec(browser, &now->specBeforeMenu);
+        IFolderView2* view2 = nullptr;
+        if (SUCCEEDED(view->QueryInterface(IID_PPV_ARGS(&view2))) && view2) {
+            HRESULT hr;
+            if (group) {
+                hr = view2->SetGroupBy(PKEY_Keywords, TRUE);
+            } else {
+                SORTCOLUMN column = {PKEY_Keywords, SORT_ASCENDING};
+                hr = view2->SetSortColumns(&column, 1);
+            }
+            Wh_Log(L"%s by tags from the column menu, hr=0x%08lX", group ? L"grouped" : L"sorted", hr);
+            view2->Release();
+        }
+        view->Release();
+        if (now->on) {
+            ULONGLONG at = GetTickCount64();
+            now->specCheckAt = at + 300;
+            now->postActionAt = at + 150;
+        }
+    }));
+    // With the properties, before the first separator (the order and "More..." come after).
+    uint32_t at = items.Size();
+    for (uint32_t i = 0; i < items.Size(); i++) {
+        if (items.GetAt(i).try_as<muxc::MenuFlyoutSeparator>()) {
+            at = i;
+            break;
+        }
+    }
+    items.InsertAt(at, entry);
+}

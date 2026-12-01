@@ -59,6 +59,8 @@ struct DetailsPane {
     winrt::Microsoft::UI::Content::DesktopChildSiteBridge bridge{nullptr};
     muxc::Grid root{nullptr};
     muxc::Grid body{nullptr};   // The opaque layer: slides and fades when the pane comes and goes.
+    int bgMode = -99;           // The background mode last applied to the body, and its theme.
+    bool bgDark = false;
     mux::UIElement preview{nullptr};  // The big preview: the only part that slides with the direction.
     mux::UIElement spinner{nullptr};  // Turns in the corner of the card until the real preview is loaded.
     mux::UIElement toggle{nullptr};   // The corner button: thumbnail or preview.
@@ -3109,9 +3111,15 @@ void PaneShow(WindowState* state, DetailsPane* pane, std::wstring const& key, st
         auto inner = pane->inner;
         pane->shownData = data;
         auto page = PaneBuild(*data, pane);
-        auto layer = LoadXaml(std::wstring(L"<Grid ") + kXamlNs + L" Background='{ThemeResource SolidBackgroundFillColorBaseBrush}'/>").as<muxc::Grid>();
+        // Each page has the pane's own background, so a page that fades in covers the one before. Over a system backdrop
+        // (acrylic or Mica) the page is clear, and replaces the one before instead of fading over it.
+        muxc::Grid layer;
+        bool clear = IslandBackgroundMode(g_paneBackground) >= 2;
+        if (!clear && pane->body) {
+            layer.Background(pane->body.Background());
+        }
         layer.Children().Append(page);
-        bool crossfade = g_paneAnim && dx == 0 && inner.Children().Size() > 0;
+        bool crossfade = g_paneAnim && dx == 0 && inner.Children().Size() > 0 && !clear;
         if (!crossfade) {
             inner.Children().Clear();
         }
@@ -3272,6 +3280,7 @@ void PaneCreateIsland(WindowState* state, DetailsPane* pane, RECT const& r) {
     pane->source = source;
     pane->bridge = bridge;
     pane->rect = r;
+    IslandBackgroundTick(source, body, IslandBackgroundMode(g_paneBackground), state->topLevel, &pane->bgMode, &pane->bgDark);
     Wh_Log(L"details pane: island made over the native pane, %ldx%ld at %ld,%ld", r.right - r.left, r.bottom - r.top, r.left, r.top);
 }
 
@@ -3685,6 +3694,20 @@ void DetailsTick() {
                     pane->ticks < 15 || pane->mediaPlayer || pane->dragging;
         RetimeTick(pane->timer, &pane->tickMs, TickIntervalMs(state->topLevel, busy));
         PaneStep(state, state->details);
+        if (pane->source && pane->body && pane->ticks % 20 == 0) {
+            int mode = pane->bgMode;
+            bool dark = pane->bgDark;
+            IslandBackgroundTick(pane->source, pane->body, IslandBackgroundMode(g_paneBackground), state->topLevel, &pane->bgMode,
+                                 &pane->bgDark);
+            if ((mode != pane->bgMode || dark != pane->bgDark) && pane->inner) {
+                // The page on show takes the new background too.
+                for (auto const& child : pane->inner.Children()) {
+                    if (auto layer = child.try_as<muxc::Grid>()) {
+                        layer.Background(pane->bgMode >= 2 ? Brush(0, 0, 0, 0) : pane->body.Background());
+                    }
+                }
+            }
+        }
     } catch (...) {
         static int logged = 0;
         if (logged++ < 5) {

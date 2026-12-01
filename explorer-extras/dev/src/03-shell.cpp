@@ -22,7 +22,12 @@ HWND SidebarWindow();                       // 10j: the window of the sidebar on
 
 using TranslateAcceleratorW_t = int(WINAPI*)(HWND, HACCEL, LPMSG);
 TranslateAcceleratorW_t TranslateAcceleratorW_Original;
+bool ColumnsShortcut(LPMSG msg);  // 10h3: Ctrl+Shift+9.
+
 int WINAPI TranslateAcceleratorW_Hook(HWND hwnd, HACCEL accel, LPMSG msg) {
+    if (!g_renaming && ColumnsShortcut(msg)) {
+        return 1;
+    }
     if (PaneHandleAltP(hwnd, msg)) {
         return 1;  // Taken: Explorer's Preview pane never opens.
     }

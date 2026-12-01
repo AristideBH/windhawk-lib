@@ -166,10 +166,22 @@
         {
           "value": "theme",
           "label": "Theme colour"
+        },
+        {
+          "value": "acrylic",
+          "label": "Acrylic"
+        },
+        {
+          "value": "mica",
+          "label": "Mica"
+        },
+        {
+          "value": "micaAlt",
+          "label": "Mica Alt"
         }
       ],
       "name": "Panel background",
-      "description": "Explorer uses its own file list colour. Theme uses the standard dark or light colour.",
+      "description": "Explorer uses its own file list colour. Theme uses the standard dark or light colour. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer (for example with Windows 11 File Explorer Styler).",
       "needs": "rebuild",
       "sub": "layout"
     },
@@ -281,6 +293,42 @@
       "name": "Count folder sizes by itself",
       "description": "A folder’s size, contents and types are counted when it is selected, which can use some CPU on a slow computer. Off, a button counts them when you ask.",
       "needs": "now"
+    },
+    {
+      "id": "paneBackground",
+      "group": "details",
+      "type": "enum",
+      "default": "same",
+      "options": [
+        {
+          "value": "same",
+          "label": "Same as the Columns panel"
+        },
+        {
+          "value": "explorer",
+          "label": "Explorer colour"
+        },
+        {
+          "value": "theme",
+          "label": "Theme colour"
+        },
+        {
+          "value": "acrylic",
+          "label": "Acrylic"
+        },
+        {
+          "value": "mica",
+          "label": "Mica"
+        },
+        {
+          "value": "micaAlt",
+          "label": "Mica Alt"
+        }
+      ],
+      "name": "Pane background",
+      "description": "Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer.",
+      "needs": "now",
+      "sub": "pane"
     },
     {
       "id": "livePreview",
@@ -417,6 +465,41 @@
       "default": false,
       "name": "Replace the navigation pane",
       "description": "Covers Explorer’s navigation pane with a sidebar of Favorites, Locations and Tags. Off leaves the navigation pane as it is.",
+      "needs": "now"
+    },
+    {
+      "id": "sidebarBackground",
+      "group": "sidebar",
+      "type": "enum",
+      "default": "same",
+      "options": [
+        {
+          "value": "same",
+          "label": "Same as the Columns panel"
+        },
+        {
+          "value": "explorer",
+          "label": "Explorer colour"
+        },
+        {
+          "value": "theme",
+          "label": "Theme colour"
+        },
+        {
+          "value": "acrylic",
+          "label": "Acrylic"
+        },
+        {
+          "value": "mica",
+          "label": "Mica"
+        },
+        {
+          "value": "micaAlt",
+          "label": "Mica Alt"
+        }
+      ],
+      "name": "Sidebar background",
+      "description": "Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer.",
       "needs": "now"
     },
     {

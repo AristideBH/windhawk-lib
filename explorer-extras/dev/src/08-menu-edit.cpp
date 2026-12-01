@@ -822,6 +822,25 @@ std::wstring MenuText(HMENU menu, UINT position, MENUITEMINFOW* info) {
 }
 
 int ArchiveParentColumn(WindowState* state, Column* column);
+void LeaveColumns(WindowState* state);  // 09
+void RememberColumns(bool on);          // 10
+
+// The hint of a layout's shortcut, Ctrl+Shift and a digit, with the keys' names in the keyboard's language ("Ctrl+Maj+9").
+std::wstring LayoutShortcutText(int digit) {
+    auto keyName = [](UINT vk, const wchar_t* fallback) {
+        wchar_t name[32] = L"";
+        LONG scan = (LONG)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) << 16;
+        if (!GetKeyNameTextW(scan, name, ARRAYSIZE(name)) || !name[0]) {
+            return std::wstring(fallback);
+        }
+        std::wstring text = name;
+        for (size_t i = 1; i < text.size(); i++) {
+            text[i] = towlower(text[i]);
+        }
+        return text;
+    };
+    return keyName(VK_CONTROL, L"Ctrl") + L"+" + keyName(VK_SHIFT, L"Shift") + L"+" + std::to_wstring(digit);
+}
 
 // Runs one command of the shell's menu for the items the menu was made for.
 void RunContextCommand(UINT id) {
@@ -844,6 +863,8 @@ void RunContextCommand(UINT id) {
                     std::vector<size_t> entries = context->entries;
                     HWND owner = context->owner;
                     UINT idFirst = context->idFirst;
+                    bool background = context->background;
+                    bool layout = context->layoutIds.count(id) > 0;
                     // For an undo of a delete: the paths, before they are gone.
                     std::vector<std::wstring> pathsBefore;
                     for (size_t entry : entries) {
@@ -903,6 +924,13 @@ void RunContextCommand(UINT id) {
                         });
                         return;
                     }
+                    if (background && state->on) {
+                        // Sort by and Group by change Explorer's view: what it was is kept, to see the change (as for the toolbar).
+                        state->specBeforeMenu = SortSpec{};
+                        if (IShellBrowser* browser = BrowserOf(state->topLevel)) {
+                            ReadSortSpec(browser, &state->specBeforeMenu);
+                        }
+                    }
                     CMINVOKECOMMANDINFOEX invoke = {};
                     invoke.cbSize = sizeof(invoke);
                     invoke.hwnd = owner;
@@ -918,6 +946,21 @@ void RunContextCommand(UINT id) {
                     // The command ran a message loop of its own: the window, and the column, may be gone by now.
                     if (g_unloading || StateForThisThread(false) != state) {
                         return;
+                    }
+                    if (background && state->on) {
+                        if (layout) {
+                            // One of Explorer's own layouts: Columns steps aside for it.
+                            LeaveColumns(state);
+                            RememberColumns(false);
+                            return;
+                        }
+                        // Followed like a toolbar command: a new sort or group, a new item to rename (New).
+                        ULONGLONG now = GetTickCount64();
+                        state->specCheckAt = now + 300;
+                        state->postActionAt = now + 150;
+                        state->syncSelAt = now + 70;
+                        state->postActionAt2 = now + 800;
+                        state->watchEditUntil = now + 1500;
                     }
                     bool columnThere = false;
                     for (auto& open : state->columns) {
@@ -955,7 +998,7 @@ void InitSubmenu(WindowState* state, HMENU submenu, int position) {
 void FillFlyoutItems(WindowState* state, HMENU menu,
                      winrt::Windows::Foundation::Collections::IVector<
                          muxc::MenuFlyoutItemBase> const& items,
-                     int depth, std::set<int> const* skip = nullptr) {
+                     int depth, std::set<int> const* skip = nullptr, bool plain = false) {
     // Inside an archive only Copy is offered. Properties on such items took
     // Explorer down in the 0.7.2 test, and Delete, Cut, Rename, Send to and
     // the like have no meaning there.
@@ -1006,7 +1049,16 @@ void FillFlyoutItems(WindowState* state, HMENU menu,
             }
             continue;
         }
-        muxc::MenuFlyoutItem item;
+        muxc::MenuFlyoutItem item{nullptr};
+        if ((info.fState & MFS_CHECKED) && !plain) {
+            // The current choice of a list (a layout, a sort order): marked, as in Explorer's menu.
+            muxc::RadioMenuFlyoutItem radio;
+            radio.GroupName(L"ee-shell-" + std::to_wstring((uintptr_t)menu));
+            radio.IsChecked(true);
+            item = radio;
+        } else {
+            item = muxc::MenuFlyoutItem();
+        }
         item.Text(text);
         item.IsEnabled(!(info.fState & (MFS_DISABLED | MFS_GRAYED)));
         item.Tag(winrt::box_value((uint32_t)info.wID));
@@ -2456,11 +2508,12 @@ struct MenuBuilder {
         });
         muxc::Primitives::FlyoutShowOptions options;
         options.Position(position);
+        // Every menu opens the same way: under the pointer, or over it when there is no room below (the quick row then
+        // ends up at the bottom, next to the pointer). A flyout's own default is over it.
+        options.Placement(muxc::Primitives::FlyoutPlacementMode::BottomEdgeAlignedLeft);
         if (avoid) {
-            // The clicked row stays uncovered: the menu goes under it, or over it when there is
-            // no room below, and the quick row ends up on the side next to it.
+            // The clicked row stays uncovered: the menu goes under it, or over it.
             options.ExclusionRect(*avoid);
-            options.Placement(muxc::Primitives::FlyoutPlacementMode::BottomEdgeAlignedLeft);
         }
         flyout.ShowAt(anchor, options);
     }
@@ -2819,6 +2872,277 @@ void ShowItemFlyout(WindowState* state, Column* column, muxc::ListView const& li
     }
 }
 
+// Explorer's View submenu, in any language: its eight layouts, then a separator. Only the checked layout is a radio item,
+// so one at least is. The desktop's has three sizes only.
+bool LayoutSubmenuShape(HMENU sub) {
+    int count = sub ? GetMenuItemCount(sub) : 0;
+    if (count < 8) {
+        return false;
+    }
+    bool radio = false;
+    for (int j = 0; j < 9 && j < count; j++) {  // A folder that is not grouped has no Expand and Collapse, nor the separator.
+        MENUITEMINFOW info = {sizeof(info)};
+        info.fMask = MIIM_FTYPE | MIIM_SUBMENU;
+        if (!GetMenuItemInfoW(sub, j, TRUE, &info)) {
+            return false;
+        }
+        bool separator = (info.fType & MFT_SEPARATOR) != 0;
+        if (j < 8) {
+            if (separator || info.hSubMenu) {
+                return false;
+            }
+            radio = radio || (info.fType & MFT_RADIOCHECK);
+        } else if (!separator) {
+            return false;
+        }
+    }
+    return radio;
+}
+
+muxc::IconElement MakeColumnsIcon();  // 10
+void LabelsAddTagsEntry(WindowState* state, winrt::Windows::Foundation::Collections::IVector<muxc::MenuFlyoutItemBase> const& items,
+                        bool group);  // 10i2
+
+// The picture a program put on its entry of the shell's menu (Terminal, an editor), as a 16 px image, or null.
+mux::UIElement MenuItemBitmapIcon(HMENU menu, int position) {
+    try {
+        MENUITEMINFOW info = {sizeof(info)};
+        info.fMask = MIIM_BITMAP;
+        if (!GetMenuItemInfoW(menu, position, TRUE, &info) || (UINT_PTR)info.hbmpItem <= (UINT_PTR)HBMMENU_POPUP_MINIMIZE) {
+            return nullptr;  // None, or one of the system's drawn ones.
+        }
+        IconBits bits;
+        if (!ReadBitmapBits(info.hbmpItem, &bits) || bits.width <= 0 || bits.height <= 0) {
+            return nullptr;
+        }
+        mux::Media::Imaging::WriteableBitmap image(bits.width, bits.height);
+        auto buffer = image.PixelBuffer();
+        winrt::com_ptr<IBufferByteAccessLocal> access;
+        winrt::check_hresult(((::IUnknown*)winrt::get_abi(buffer))->QueryInterface(kIidBufferByteAccess, access.put_void()));
+        uint8_t* pixels = nullptr;
+        winrt::check_hresult(access->Buffer(&pixels));
+        if (!pixels || buffer.Capacity() < bits.bgra.size()) {
+            return nullptr;
+        }
+        memcpy(pixels, bits.bgra.data(), bits.bgra.size());
+        buffer.Length((uint32_t)bits.bgra.size());
+        image.Invalidate();
+        muxc::Image icon;
+        icon.Source(image);
+        icon.Width(16);
+        icon.Height(16);
+        icon.Stretch(mux::Media::Stretch::Uniform);
+        return icon;
+    } catch (...) {
+    }
+    return nullptr;
+}
+
+// Explorer's own menu of the empty space of the folder Explorer's view shows, when that is the column's (the view follows
+// the active column; right after a click it may not have caught up).
+IContextMenu* BackgroundShellMenu(WindowState* state, Column* column) {
+    IShellBrowser* browser = BrowserOf(state->topLevel);
+    if (!browser) {
+        return nullptr;
+    }
+    Pidl current = CurrentFolder(browser);
+    if (!current || !ILIsEqual(current.get(), column->folder.get())) {
+        Wh_Log(L"background menu: Explorer's view shows another folder, only the quick row");
+        return nullptr;
+    }
+    IShellView* view = nullptr;
+    if (FAILED(browser->QueryActiveShellView(&view)) || !view) {
+        return nullptr;
+    }
+    IContextMenu* menu = nullptr;
+    HRESULT hr = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(&menu));
+    view->Release();
+    if (FAILED(hr) || !menu) {
+        Wh_Log(L"background menu: no menu from Explorer's view, hr=0x%08lX", hr);
+        return nullptr;
+    }
+    return menu;
+}
+
+// The rows under the quick row, as in Explorer's own menu of an empty space: View (with Columns, checked), Sort by,
+// Group by, New and what else Explorer and other programs put there. What the quick row has is left out.
+void AddBackgroundRows(WindowState* state, MenuBuilder& builder) {
+    ContextMenuState* context = state->context.get();
+    IContextMenu* menu = BackgroundShellMenu(state, context->column);
+    if (!menu) {
+        return;
+    }
+    HMENU hmenu = CreatePopupMenu();
+    HRESULT hr = menu->QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL);
+    if (FAILED(hr)) {
+        DestroyMenu(hmenu);
+        menu->Release();
+        Wh_Log(L"background menu: QueryContextMenu hr=0x%08lX", hr);
+        return;
+    }
+    context->menu = menu;
+    context->hmenu = hmenu;
+    context->background = true;
+    int count = GetMenuItemCount(hmenu);
+    int submenusAfterView = -1;  // Sort by and Group by follow View.
+    struct PendingRow {
+        MenuRowSpec spec;
+        bool separatorBefore = false;
+        bool isNew = false;
+        bool isCustomize = false;
+    };
+    std::vector<PendingRow> rows;
+    bool pendingSeparator = false;
+    for (int i = 0; i < count && i < 60; i++) {
+        MENUITEMINFOW info;
+        std::wstring text = MenuText(hmenu, i, &info);
+        if (info.fType & MFT_SEPARATOR) {
+            pendingSeparator = true;
+            continue;
+        }
+        if (text.empty()) {
+            continue;
+        }
+        wchar_t verb[260] = L"";
+        if (!info.hSubMenu) {
+            menu->GetCommandString(info.wID - context->idFirst, GCS_VERBW, nullptr, (char*)verb, ARRAYSIZE(verb));
+            verb[ARRAYSIZE(verb) - 1] = 0;
+        }
+        LogVerbose(L"background menu entry %d: id=%u verb=\"%s\" text=\"%s\"%s", i, info.wID, verb, text.c_str(),
+                   info.hSubMenu ? L" (submenu)" : L"");
+        if (!_wcsicmp(verb, L"paste") || !_wcsicmp(verb, L"refresh") || !_wcsicmp(verb, L"properties")) {
+            continue;  // In the quick row.
+        }
+        if (!_wcsicmp(verb, L"addnetworkplace")) {
+            continue;  // Not in Explorer's own modern menu either.
+        }
+        MenuRowSpec spec;
+        spec.text = text;
+        spec.enabled = !(info.fState & (MFS_DISABLED | MFS_GRAYED));
+        spec.icon = OfficialIconName(verb);
+        if (info.hSubMenu) {
+            InitSubmenu(state, info.hSubMenu, i);
+            bool isView = LayoutSubmenuShape(info.hSubMenu);
+            muxc::MenuFlyout sub;
+            // The View list has no check mark: Columns is the layout shown, and Explorer's own mark would be on another.
+            FillFlyoutItems(state, info.hSubMenu, sub.Items(), 1, nullptr, isView);
+            if (sub.Items().Size() == 0) {
+                continue;
+            }
+            auto setIcon = [](muxc::MenuFlyoutItemBase const& base, const wchar_t* file) {
+                auto item = base.try_as<muxc::MenuFlyoutItem>();
+                if (!item) {
+                    return;
+                }
+                if (mux::UIElement icon = OfficialIcon(file, 16)) {
+                    item.Icon(icon.as<muxc::IconElement>());
+                }
+            };
+            if (isView) {
+                spec.icon = L"View";
+                spec.glyph = L"";
+                submenusAfterView = 0;
+                // Explorer's own icons, two-tone, in the order of its layouts, then Expand and Collapse all groups.
+                static const wchar_t* layoutIcons[8] = {
+                    L"windows.iconsize.extralarge", L"windows.iconsize.large", L"windows.iconsize.medium",
+                    L"windows.iconsize.smallicon",  L"windows.iconsize.list",  L"windows.iconsize.details",
+                    L"windows.iconsize.tile",       L"windows.iconsize.content"};
+                auto items = sub.Items();
+                for (int k = 0; k < 8 && k < (int)items.Size(); k++) {
+                    context->layoutIds.insert(GetMenuItemID(info.hSubMenu, k));
+                    setIcon(items.GetAt(k), layoutIcons[k]);
+                    if (auto item = items.GetAt(k).try_as<muxc::MenuFlyoutItem>()) {
+                        item.KeyboardAcceleratorTextOverride(LayoutShortcutText(k + 1));
+                    }
+                }
+                int after = 0;
+                for (uint32_t k = 8; k < items.Size(); k++) {
+                    if (items.GetAt(k).try_as<muxc::MenuFlyoutSeparator>()) {
+                        continue;
+                    }
+                    setIcon(items.GetAt(k), after == 0 ? L"windows.expandall" : after == 1 ? L"windows.collapseall" : L"");
+                    after++;
+                }
+                muxc::MenuFlyoutItem columns;
+                columns.Text(Str(L"menu.columns"));
+                columns.KeyboardAcceleratorTextOverride(LayoutShortcutText(9));
+                try {
+                    columns.Icon(MakeColumnsIcon());
+                } catch (...) {
+                }
+                auto token = columns.Click([](Inspectable const&, mux::RoutedEventArgs const&) {
+                    WindowState* open = StateForThisThread(false);  // Columns is on already: the menu just closes.
+                    if (open && open->context && open->context->flyout) {
+                        open->context->flyout.Hide();
+                    }
+                });
+                context->hooks.emplace_back(columns, token);
+                items.InsertAt(8 < items.Size() ? 8 : items.Size(), columns);
+            } else if (submenusAfterView == 0) {
+                spec.icon = L"SortBy";
+                spec.glyph = L"";
+                submenusAfterView = 1;
+                LabelsAddTagsEntry(state, sub.Items(), false);
+            } else if (submenusAfterView == 1) {
+                spec.icon = L"windows.groupbycolumn";
+                spec.glyph = L"";
+                submenusAfterView = 2;
+                LabelsAddTagsEntry(state, sub.Items(), true);
+            } else {
+                // New: the submenu that makes a folder.
+                for (int k = 0, n = GetMenuItemCount(info.hSubMenu); k < n && k < 40; k++) {
+                    wchar_t subVerb[260] = L"";
+                    UINT subId = GetMenuItemID(info.hSubMenu, k);
+                    if (subId != (UINT)-1 && subId >= context->idFirst) {
+                        menu->GetCommandString(subId - context->idFirst, GCS_VERBW, nullptr, (char*)subVerb, ARRAYSIZE(subVerb));
+                        subVerb[ARRAYSIZE(subVerb) - 1] = 0;
+                    }
+                    if (!_wcsicmp(subVerb, L"NewFolder")) {
+                        spec.icon = L"windows.newitem";
+                        break;
+                    }
+                }
+            }
+            spec.submenu = sub;
+        } else {
+            UINT id = info.wID;
+            spec.action = [id]() { RunContextCommand(id); };
+            if (!_wcsicmp(verb, L"viewcustomwizard")) {
+                spec.icon = L"windows.customizemenu";
+            } else if (!spec.icon[0]) {
+                spec.custom = MenuItemBitmapIcon(hmenu, i);  // The program's own icon (Terminal, an editor).
+            }
+        }
+        PendingRow row;
+        row.isNew = spec.icon == L"windows.newitem";
+        row.isCustomize = !_wcsicmp(verb, L"viewcustomwizard");
+        row.spec = std::move(spec);
+        row.separatorBefore = pendingSeparator;
+        pendingSeparator = false;
+        rows.push_back(std::move(row));
+    }
+    // New goes right above "Customize this folder", in its group.
+    auto newRow = std::find_if(rows.begin(), rows.end(), [](PendingRow const& r) { return r.isNew; });
+    auto customize = std::find_if(rows.begin(), rows.end(), [](PendingRow const& r) { return r.isCustomize; });
+    if (newRow != rows.end() && customize != rows.end() && newRow > customize) {
+        PendingRow moved = std::move(*newRow);
+        auto next = rows.erase(newRow);
+        if (next != rows.end() && moved.separatorBefore) {
+            next->separatorBefore = true;
+        }
+        customize = std::find_if(rows.begin(), rows.end(), [](PendingRow const& r) { return r.isCustomize; });
+        moved.separatorBefore = customize->separatorBefore;
+        customize->separatorBefore = false;
+        rows.insert(customize, std::move(moved));
+    }
+    for (auto& row : rows) {
+        if (row.separatorBefore) {
+            builder.separatorWanted = true;
+        }
+        builder.Row(row.spec);
+    }
+}
+
 // Right-click on a column's empty space: the same look as the item menu, a row
 // of quick actions on top and the rest listed below.
 void ShowBackgroundMenu(WindowState* state, Column* column,
@@ -2903,6 +3227,13 @@ void ShowBackgroundMenu(WindowState* state, Column* column,
         };
         header.push_back(std::move(props));
         builder.QuickRow(header);
+    }
+    if (!inArchive) {
+        try {
+            AddBackgroundRows(state, builder);
+        } catch (...) {
+            LogHresult(L"AddBackgroundRows");
+        }
     }
 
     builder.Show(flyout, list, args.GetPosition(list));
