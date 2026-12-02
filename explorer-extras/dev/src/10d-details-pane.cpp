@@ -34,8 +34,12 @@ struct PaneData {
     std::vector<uint64_t> imageKeys;  // One per thumbnail, to tell the new ones from those that stay.
     std::vector<IconBits> images;  // The thumbnails of the first items of a selection.
     std::vector<PaneRow> more;     // The rest of the properties, behind the toggle.
+    std::vector<PaneRow> device;   // This PC: more rows for its table (10d1).
     int canProperties = 0;
 };
+
+std::vector<PaneRow> DeviceInfoRows();  // 10d1
+std::wstring DeviceUptimeText();        // 10d1
 
 static std::atomic<double> g_panePreviewHeight{250};  // Dragged by the handle under the preview.
 
@@ -344,6 +348,16 @@ void PaneReadOne(PaneData* data, PCIDLIST_ABSOLUTE pidl, bool isCurrentFolder) {
     item->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes);
     bool folder = (attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM);
     data->kind = isCurrentFolder ? 0 : folder ? 2 : 1;
+    {
+        // This PC has no tags to show: its page says what the machine is instead.
+        PIDLIST_ABSOLUTE computer = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_ComputerFolder, 0, nullptr, &computer)) && computer) {
+            if (ILIsEqual(pidl, computer)) {
+                data->device = DeviceInfoRows();
+            }
+            CoTaskMemFree(computer);
+        }
+    }
     PWSTR display = nullptr;
     if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &display)) && display) {
         data->name = display;
@@ -1163,7 +1177,15 @@ mux::UIElement PaneBuild(PaneData const& data, DetailsPane* pane) {
 
     // The details, then the rest of them behind a toggle.
     details.Children().Append(LabelsPaneSection(pane));
-    details.Children().Append(PaneRows(data.rows));
+    {
+        // This PC: its device rows continue the table, after "Contains".
+        std::vector<PaneRow> rows = data.rows;
+        if (!data.device.empty()) {
+            rows.insert(rows.end(), data.device.begin(), data.device.end());
+            rows.push_back({Str(L"pane.uptime"), DeviceUptimeText()});
+        }
+        details.Children().Append(PaneRows(rows));
+    }
     if (!data.sizeRoots.empty()) {
         muxc::StackPanel sizeHost;
         if (g_autoFolderSize) {

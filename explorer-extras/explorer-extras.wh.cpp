@@ -2,7 +2,7 @@
 // @id              explorer-extras
 // @name            Explorer Extras
 // @description     Additions for File Explorer, one switch per feature: Columns (Miller columns), a details and preview pane (PDF, text, Markdown, images, video, sound), colour labels (tags) on files and folders, and a sidebar of favorites, locations and tags.
-// @version              1.1.5
+// @version              1.1.6
 // @author          AristideBH
 // @github          https://github.com/AristideBH
 // @donateUrl       https://ko-fi.com/aristidebh
@@ -854,6 +854,19 @@ constexpr StringInfo kStrings[] = {
     {L"pane.contains", L"Contains"},
     {L"pane.types", L"Types"},
     {L"pane.clicktocopy", L"Click to copy"},
+    {L"pane.device", L"Device"},
+    {L"pane.model", L"Model"},
+    {L"pane.windows", L"Windows"},
+    {L"pane.processor", L"Processor"},
+    {L"pane.memory", L"Memory"},
+    {L"pane.graphics", L"Graphics"},
+    {L"pane.uptime", L"On for"},
+    {L"pane.core", L"1 core"},
+    {L"pane.cores", L"%d cores"},
+    {L"pane.threads", L"%d threads"},
+    {L"pane.up.days", L"%llu d %llu h"},
+    {L"pane.up.hours", L"%llu h %llu min"},
+    {L"pane.up.minutes", L"%llu min"},
     {L"pane.more", L"More details"},
     {L"pane.less", L"Fewer details"},
     {L"pane.cantplay", L"This file cannot be played."},
@@ -950,6 +963,19 @@ constexpr StringInfo kStringsFr[] = {
     {L"pane.contains", L"Contient"},
     {L"pane.types", L"Types"},
     {L"pane.clicktocopy", L"Cliquer pour copier"},
+    {L"pane.device", L"Appareil"},
+    {L"pane.model", L"Mod\u00E8le"},
+    {L"pane.windows", L"Windows"},
+    {L"pane.processor", L"Processeur"},
+    {L"pane.memory", L"M\u00E9moire"},
+    {L"pane.graphics", L"Graphiques"},
+    {L"pane.uptime", L"Allum\u00E9 depuis"},
+    {L"pane.core", L"1 c\u0153ur"},
+    {L"pane.cores", L"%d c\u0153urs"},
+    {L"pane.threads", L"%d threads"},
+    {L"pane.up.days", L"%llu j %llu h"},
+    {L"pane.up.hours", L"%llu h %llu min"},
+    {L"pane.up.minutes", L"%llu min"},
     {L"pane.more", L"Plus de d\u00E9tails"},
     {L"pane.less", L"Moins de d\u00E9tails"},
     {L"pane.cantplay", L"Ce fichier ne peut pas \u00EAtre lu."},
@@ -18846,8 +18872,12 @@ struct PaneData {
     std::vector<uint64_t> imageKeys;  // One per thumbnail, to tell the new ones from those that stay.
     std::vector<IconBits> images;  // The thumbnails of the first items of a selection.
     std::vector<PaneRow> more;     // The rest of the properties, behind the toggle.
+    std::vector<PaneRow> device;   // This PC: more rows for its table (10d1).
     int canProperties = 0;
 };
+
+std::vector<PaneRow> DeviceInfoRows();  // 10d1
+std::wstring DeviceUptimeText();        // 10d1
 
 static std::atomic<double> g_panePreviewHeight{250};  // Dragged by the handle under the preview.
 
@@ -19156,6 +19186,16 @@ void PaneReadOne(PaneData* data, PCIDLIST_ABSOLUTE pidl, bool isCurrentFolder) {
     item->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes);
     bool folder = (attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM);
     data->kind = isCurrentFolder ? 0 : folder ? 2 : 1;
+    {
+        // This PC has no tags to show: its page says what the machine is instead.
+        PIDLIST_ABSOLUTE computer = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_ComputerFolder, 0, nullptr, &computer)) && computer) {
+            if (ILIsEqual(pidl, computer)) {
+                data->device = DeviceInfoRows();
+            }
+            CoTaskMemFree(computer);
+        }
+    }
     PWSTR display = nullptr;
     if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &display)) && display) {
         data->name = display;
@@ -19975,7 +20015,15 @@ mux::UIElement PaneBuild(PaneData const& data, DetailsPane* pane) {
 
     // The details, then the rest of them behind a toggle.
     details.Children().Append(LabelsPaneSection(pane));
-    details.Children().Append(PaneRows(data.rows));
+    {
+        // This PC: its device rows continue the table, after "Contains".
+        std::vector<PaneRow> rows = data.rows;
+        if (!data.device.empty()) {
+            rows.insert(rows.end(), data.device.begin(), data.device.end());
+            rows.push_back({Str(L"pane.uptime"), DeviceUptimeText()});
+        }
+        details.Children().Append(PaneRows(rows));
+    }
     if (!data.sizeRoots.empty()) {
         muxc::StackPanel sizeHost;
         if (g_autoFolderSize) {
@@ -22750,6 +22798,228 @@ void AbandonDetails(WindowState* state) {
     // The pane itself is not deleted: it still holds what the XAML objects held.
 }
 
+// What the details pane shows for This PC, in place of a Tags section that makes no sense there: a few more rows in its table, after
+// "Contains" (the device, its model, Windows, the processor, the memory, the graphics, how long it has been on), like the About
+// page of Settings. Read from the registry and Windows' own calls, nothing that identifies the machine beyond its name: no serial
+// number, no address. The values are read once, with the rest of the page; only the uptime is worked out when the page is made.
+
+namespace {
+
+std::wstring DeviceRegistryText(HKEY root, const wchar_t* key, const wchar_t* name) {
+    wchar_t buffer[256] = L"";
+    DWORD size = sizeof(buffer);
+    if (RegGetValueW(root, key, name, RRF_RT_REG_SZ, nullptr, buffer, &size) != ERROR_SUCCESS) {
+        return std::wstring();
+    }
+    std::wstring text = buffer;
+    // The trademark marks make a name long for nothing ("Snapdragon(R) X Elite", "Qualcomm(R) Adreno(TM) GPU").
+    for (const wchar_t* mark : {L"(R)", L"(TM)", L"(r)", L"(tm)"}) {
+        for (size_t at; (at = text.find(mark)) != std::wstring::npos;) {
+            text.erase(at, wcslen(mark));
+        }
+    }
+    // Stray blanks at the ends and runs of them inside ("Intel Core i7   CPU").
+    std::wstring tidy;
+    for (wchar_t c : text) {
+        if (c == L' ' && (tidy.empty() || tidy.back() == L' ')) {
+            continue;
+        }
+        tidy += c;
+    }
+    while (!tidy.empty() && tidy.back() == L' ') {
+        tidy.pop_back();
+    }
+    return tidy;
+}
+
+DWORD DeviceRegistryNumber(HKEY root, const wchar_t* key, const wchar_t* name) {
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    if (RegGetValueW(root, key, name, RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS) {
+        return 0;
+    }
+    return value;
+}
+
+// A model name a maker left as a placeholder is no model.
+bool DeviceNameIsGeneric(std::wstring const& text) {
+    static const wchar_t* const generic[] = {L"System Product Name", L"To be filled by O.E.M.", L"Default string", L"System manufacturer",
+                                             L"Not Applicable", L"None", L"O.E.M.", L"To Be Filled By O.E.M."};
+    for (const wchar_t* name : generic) {
+        if (_wcsicmp(text.c_str(), name) == 0) {
+            return true;
+        }
+    }
+    return text.empty();
+}
+
+const wchar_t* DeviceArchitecture() {
+    SYSTEM_INFO info = {};
+    GetNativeSystemInfo(&info);
+    switch (info.wProcessorArchitecture) {
+        case PROCESSOR_ARCHITECTURE_ARM64:
+            return L"ARM64";
+        case PROCESSOR_ARCHITECTURE_AMD64:
+            return L"x64";
+        case PROCESSOR_ARCHITECTURE_INTEL:
+            return L"x86";
+    }
+    return L"";
+}
+
+// The display adapters Windows lists, without the ones that are not a card or a chip (the basic and remote drivers).
+std::vector<std::wstring> DeviceGraphicsNames() {
+    std::vector<std::wstring> names;
+    const wchar_t* classKey = L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    for (int i = 0; i < 12; i++) {
+        wchar_t sub[400];
+        swprintf_s(sub, L"%s\\%04d", classKey, i);
+        std::wstring name = DeviceRegistryText(HKEY_LOCAL_MACHINE, sub, L"DriverDesc");
+        if (name.empty() || StrStrIW(name.c_str(), L"Basic") || StrStrIW(name.c_str(), L"Remote") || StrStrIW(name.c_str(), L"Virtual") ||
+            StrStrIW(name.c_str(), L"Mirror") || StrStrIW(name.c_str(), L"Indirect")) {
+            continue;
+        }
+        if (std::find(names.begin(), names.end(), name) == names.end()) {
+            names.push_back(name);
+        }
+    }
+    return names;
+}
+
+}  // namespace
+
+// The rows of the "This device" table, for the page of This PC.
+std::vector<PaneRow> DeviceInfoRows() {
+    std::vector<PaneRow> rows;
+    const wchar_t* biosKey = L"HARDWARE\\DESCRIPTION\\System\\BIOS";
+    const wchar_t* versionKey = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+
+    // The device: its name, and its model when the maker gave one.
+    wchar_t host[256] = L"";
+    DWORD hostLength = ARRAYSIZE(host);
+    if (GetComputerNameExW(ComputerNameDnsHostname, host, &hostLength) && host[0]) {
+        rows.push_back({Str(L"pane.device"), host});
+    }
+    std::wstring maker = DeviceRegistryText(HKEY_LOCAL_MACHINE, biosKey, L"SystemManufacturer");
+    std::wstring product = DeviceRegistryText(HKEY_LOCAL_MACHINE, biosKey, L"SystemProductName");
+    if (!DeviceNameIsGeneric(product)) {
+        std::wstring model = product;
+        // "Microsoft Corporation" + "Surface Laptop 7" reads better as the model alone; a maker not in the name is put in front.
+        std::wstring firstWord = maker.substr(0, maker.find(L' '));
+        if (!DeviceNameIsGeneric(maker) && !firstWord.empty() && !StrStrIW(product.c_str(), firstWord.c_str())) {
+            model = maker + L" " + product;
+        }
+        rows.push_back({Str(L"pane.model"), model});
+    }
+
+    // Windows: the edition and version, and the build. The registry still says "Windows 10" in the edition of Windows 11.
+    std::wstring edition = DeviceRegistryText(HKEY_LOCAL_MACHINE, versionKey, L"ProductName");
+    std::wstring display = DeviceRegistryText(HKEY_LOCAL_MACHINE, versionKey, L"DisplayVersion");
+    std::wstring build = DeviceRegistryText(HKEY_LOCAL_MACHINE, versionKey, L"CurrentBuildNumber");
+    DWORD revision = DeviceRegistryNumber(HKEY_LOCAL_MACHINE, versionKey, L"UBR");
+    if (_wtoi(build.c_str()) >= 22000) {
+        size_t at = edition.find(L"Windows 10");
+        if (at != std::wstring::npos) {
+            edition.replace(at, 10, L"Windows 11");
+        }
+    }
+    if (!edition.empty()) {
+        std::wstring text = edition;
+        if (!display.empty()) {
+            text += L" " + display;
+        }
+        if (!build.empty()) {
+            text += L", " + build + (revision ? L"." + std::to_wstring(revision) : std::wstring());
+        }
+        text += std::wstring(L", ") + DeviceArchitecture();
+        rows.push_back({Str(L"pane.windows"), text});
+    }
+
+    // The processor, with its cores.
+    std::wstring processor = DeviceRegistryText(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"ProcessorNameString");
+    int cores = 0, threads = 0;
+    DWORD length = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &length);
+    if (length) {
+        std::vector<uint8_t> buffer(length);
+        if (GetLogicalProcessorInformationEx(RelationProcessorCore, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)buffer.data(), &length)) {
+            for (DWORD at = 0; at < length;) {
+                auto* entry = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)(buffer.data() + at);
+                if (entry->Relationship == RelationProcessorCore) {
+                    cores++;
+                    for (WORD g = 0; g < entry->Processor.GroupCount; g++) {
+                        threads += (int)__builtin_popcountll((unsigned long long)entry->Processor.GroupMask[g].Mask);
+                    }
+                }
+                at += entry->Size;
+            }
+        }
+    }
+    if (!processor.empty()) {
+        std::wstring text = processor;
+        if (cores > 0) {
+            wchar_t count[64];
+            swprintf_s(count, ARRAYSIZE(count), cores == 1 ? Str(L"pane.core") : Str(L"pane.cores"), cores);
+            text += L", ";
+            text += count;
+            if (threads > cores) {
+                swprintf_s(count, ARRAYSIZE(count), Str(L"pane.threads"), threads);
+                text += L", ";
+                text += count;
+            }
+        }
+        rows.push_back({Str(L"pane.processor"), text});
+    }
+
+    // The memory that is installed (what the maker counts), else what Windows can use.
+    ULONGLONG kilobytes = 0;
+    double gigabytes = 0;
+    if (GetPhysicallyInstalledSystemMemory(&kilobytes) && kilobytes) {
+        gigabytes = kilobytes / 1048576.0;
+    } else {
+        MEMORYSTATUSEX status = {sizeof(status)};
+        if (GlobalMemoryStatusEx(&status)) {
+            gigabytes = status.ullTotalPhys / 1073741824.0;
+        }
+    }
+    if (gigabytes > 0) {
+        wchar_t text[48];
+        double rounded = std::floor(gigabytes + 0.5);
+        if (std::fabs(gigabytes - rounded) < 0.05 * rounded) {
+            swprintf_s(text, ARRAYSIZE(text), L"%.0f GB", rounded);
+        } else {
+            swprintf_s(text, ARRAYSIZE(text), L"%.1f GB", gigabytes);
+        }
+        rows.push_back({Str(L"pane.memory"), text});
+    }
+
+    // The graphics: one line for each adapter.
+    std::wstring graphics;
+    for (auto const& name : DeviceGraphicsNames()) {
+        graphics += (graphics.empty() ? L"" : L"\n") + name;
+    }
+    if (!graphics.empty()) {
+        rows.push_back({Str(L"pane.graphics"), graphics});
+    }
+    for (auto const& row : rows) {
+    }
+    return rows;
+}
+
+// How long Windows has been running, short: "3 d 4 h", "4 h 12 min", "9 min".
+std::wstring DeviceUptimeText() {
+    ULONGLONG minutes = GetTickCount64() / 60000;
+    ULONGLONG days = minutes / 1440, hours = (minutes / 60) % 24, rest = minutes % 60;
+    wchar_t text[64];
+    if (days > 0) {
+        swprintf_s(text, ARRAYSIZE(text), Str(L"pane.up.days"), (unsigned long long)days, (unsigned long long)hours);
+    } else if (hours > 0) {
+        swprintf_s(text, ARRAYSIZE(text), Str(L"pane.up.hours"), (unsigned long long)hours, (unsigned long long)rest);
+    } else {
+        swprintf_s(text, ARRAYSIZE(text), Str(L"pane.up.minutes"), (unsigned long long)rest);
+    }
+    return text;
+}
 // Labels: the palette, the theme and the dot images. A dot is rendered once per colour, theme and size into a
 // premultiplied 32-bit image (4x4 supersampling, so its edge is soft), kept in a cache, and blended onto a
 // device context with AlphaBlend. There is no outline: the rim of a dot is its fill, a little lighter in the

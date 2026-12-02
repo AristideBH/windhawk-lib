@@ -2,6 +2,11 @@
 
 Versions are the `@version` of the mod. The newest is first. Dates are when the version was tested by the author.
 
+## 1.1.6 (2026-12-02)
+
+### Added
+- **Device rows in the details pane of This PC**, from the catalog line (1.0.23, below): the device and its model, Windows, the processor, the memory, the graphics and how long Windows has been running, after "Contains". The rest of 1.0.23 was already in this line, from 1.1.0 to 1.1.5.
+
 ## 1.1.5 (2026-12-01)
 
 ### Added
@@ -70,6 +75,28 @@ Groundwork for the sidebar (design in `docs/superpowers/specs/2026-11-23-sidebar
 
 ### Fixed
 - `build.py` reads the parts with Windows line endings, as a git worktree checks them out.
+## 1.0.23 (2026-12-02)
+
+Fixes for the issues reported on the project page, and a finishing pass on Columns and the details pane.
+
+### Added
+- **Acrylic, Mica and Mica Alt backgrounds** (issue 5): **Panel background** for Columns now offers them, which let the desktop show through like a translucent Explorer (for example with Windows 11 File Explorer Styler), instead of a solid colour that covered it. The details pane has its own **Pane background**, which follows the Columns panel's by default.
+- **Columns in the right-click menu:** right-clicking the empty space of a folder offers Columns in its **View** submenu, after Explorer's own layouts, in both the Windows 11 menu and the classic one. Without the command bar (for example with File Explorer Styler's "No command bar"), this is the way to Columns.
+- **Ctrl+Shift+9** turns Columns on, next to Explorer's own Ctrl+Shift+1 to 8, which leave Columns for that layout. The right-click menus show the shortcut, as Explorer shows its own.
+- **The menu of a column's empty space** lists what Explorer's own does under its quick row: View (Columns checked, and Explorer's layouts to leave it), Sort by (with Tags), Group by, New and the entries other programs add. It opens under the pointer, like the other menus.
+- **A notice in an empty column, and a spinner while a folder loads** (**Notice in an empty column, and while one loads**, under Columns, Content).
+- **Hidden items in Columns** (when Explorer shows them) have a faded icon, as in Explorer's own views.
+- **Device rows in the details pane of This PC:** after "Contains", in the pane's own table: the device and its model, Windows (edition, version, build, architecture), the processor and its cores, the memory, the graphics and how long Windows has been running. A click on a value copies it, as for the pane's other rows. Nothing that identifies the machine beyond its name: no serial number, no address.
+
+### Fixed
+- **A crash on right-click in Columns** with some programs' menu entries installed (issues 4 and 7): the mod's right-click menus now get Explorer's view as their site, as Explorer's own do, ask an entry for its name only within the menu's range and with a wider buffer, and log each entry before asking it, so a crash that is left names its entry.
+- **Columns not restored in a new window** (issue 6): when the window does not show a folder within 5 s (a page that is not a folder, such as Home on some builds, or a slow start), Columns is restored when the first folder shows, instead of not at all.
+- **Columns not offered or restored in a This PC window:** on a recent Windows build the View menu of that window lists Explorer's Details and Preview pane entries right after the eight layouts, with no separator; the mod no longer took it for the View menu, so it added no Columns entry and restored nothing. Both orders are accepted. The search for the View menu also keeps trying for about 18 s instead of 2.
+- **Rename in Columns** from the toolbar's Rename button and from the right-click menu, for one item or several: the toolbar's waited for a reload that never came (it was meant for a new folder), and the menu's did nothing for several items.
+- **The details pane over Acrylic or Mica:** its pages no longer paint a solid background over the backdrop, and the pane covers Explorer's splitter beside it, whose opaque strip showed. A thin divider marks its edge, and dragging the edge still resizes the pane.
+- **The details pane's Tags section** does not show for items that cannot carry tags (This PC, a library, a phone), instead of a line saying so; it fades in when it comes back.
+- **A shortcut whose target is gone** no longer opens Windows' "Problem with shortcut" box once for each such shortcut when a folder is listed (the Recent folder is full of them).
+- **Grouping by a number** (Home: Quick access, Favorites, Recent) shows the property's own names and keeps the numeric order.
 
 ## 1.0.22 (2026-11-25)
 
