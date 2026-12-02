@@ -567,7 +567,7 @@ void LabelsFillSection(muxc::StackPanel const& host, LabelsPaths const& paths, s
 
 // The Tags section for the page of the details pane. Empty (collapsed) when labels are off or the selection has
 // no file system path.
-[[clang::no_destroy]] thread_local bool t_labelsSectionShownLast = false;  // The page before had a Tags section.
+thread_local bool t_labelsSectionShownLast = false;  // The page before had a Tags section.
 
 muxc::StackPanel LabelsPaneSection(DetailsPane* pane) {
     muxc::StackPanel host;
@@ -578,12 +578,17 @@ muxc::StackPanel LabelsPaneSection(DetailsPane* pane) {
         for (auto const& pidl : pane->shownItems) {
             // Only items on disk carry tags: This PC, a library, a phone have a name but no path to write to. One such item
             // in the selection and the section does not show at all (rather than a line saying it cannot be done).
-            wchar_t path[MAX_PATH] = L"";
-            if (!pidl || !SHGetPathFromIDListW(pidl.get(), path) || !path[0]) {
+            // SHGetNameFromIDList has no limit of 260 characters, which SHGetPathFromIDList has; a virtual item has no path.
+            PWSTR path = nullptr;
+            if (!pidl || FAILED(SHGetNameFromIDList(pidl.get(), SIGDN_FILESYSPATH, &path)) || !path || !path[0]) {
+                if (path) {
+                    CoTaskMemFree(path);
+                }
                 taggable = false;
                 break;
             }
             paths->push_back(path);
+            CoTaskMemFree(path);
         }
     }
     if (!taggable || paths->empty()) {

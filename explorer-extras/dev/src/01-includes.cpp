@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <dxgi.h>
 #include <commctrl.h>
 #include <shobjidl.h>
 #include <shlwapi.h>

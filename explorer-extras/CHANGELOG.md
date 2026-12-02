@@ -2,6 +2,14 @@
 
 Versions are the `@version` of the mod. The newest is first. Dates are when the version was tested by the author.
 
+## 1.1.7 (2026-12-02)
+
+From the AI review of the catalog update (1.0.24, below), which this line shares.
+
+### Fixed
+- **The sidebar's right edge:** the grip over Explorer's splitter reacts only to the primary mouse button, honours swapped buttons, and with touch or pen leaves the splitter free for a moment so the next touch resizes the pane (as the details pane's edge, 1.0.24).
+- Everything else of 1.0.24 (rename, menus, backgrounds and the rest) is in this line too.
+
 ## 1.1.6 (2026-12-02)
 
 ### Added
@@ -65,7 +73,7 @@ The catalog line (1.0.21 and 1.0.22, below) and the sidebar's test builds (1.0.2
 - **Columns:** a muted notice in an empty column and a spinner while a folder loads (**Notice in an empty column, and while one loads**, under Columns, Content).
 - **Right-click menus** of the sidebar and of tag lists share one menu with Explorer's own entries, and sidebar settings apply live.
 
-## 1.0.24 (2026-11-23)
+## 1.0.24 (2026-11-23, a sidebar test build; the catalog line's 1.0.24 is the next section)
 
 Groundwork for the sidebar (design in `docs/superpowers/specs/2026-11-23-sidebar-design.md`); nothing in the interface changes yet.
 
@@ -75,6 +83,22 @@ Groundwork for the sidebar (design in `docs/superpowers/specs/2026-11-23-sidebar
 
 ### Fixed
 - `build.py` reads the parts with Windows line endings, as a git worktree checks them out.
+## 1.0.24 (2026-12-02)
+
+From the AI review of the 1.0.23 update.
+
+### Fixed
+- **The details pane's edge:** the grip over Explorer's splitter now reacts only to the primary mouse button (a right or middle click on it does nothing, and nothing is pressed that the user did not press), honours swapped buttons, and with touch or pen leaves the splitter free for a moment so the next touch resizes the pane.
+- **Rename from the toolbar:** the item renamed at once is a *selected* one with the name in Explorer's box (names are not unique with the extensions hidden: `report.docx` and `report.pdf` are both "report"); a new item is renamed once the column lists it, and the one Explorer's view has selected is taken when several share the name.
+- **The View entry of the right-click menu** is added only to the View submenu, not to a Sort by or Group by that has the same shape; in the classic menu Explorer's own layout mark comes off while Columns is on.
+- **The menu's site** (the 1.0.23 crash fix) is given only when Explorer's view shows the column's folder.
+- **The details pane's Tags section** also appears for paths of 260 characters or more.
+- **The restore wait** on a page that is not a folder (Home) slows down after two minutes, and the search for the Sort menu stops after the first seconds.
+- **The panel and pane backgrounds** are applied again when the first try could not sample Explorer's colour, and are read once when the panel is made.
+- **Graphics on This PC** come from DXGI: only the adapters that are present, without software ones.
+- **The pane's View menu entries** are put back when Explorer makes the View menu again.
+- The unused parts of the menu builder, empty blocks and other leftovers the review listed are gone, and every shell menu entry is asked its name through the same guarded call.
+
 ## 1.0.23 (2026-12-02)
 
 Fixes for the issues reported on the project page, and a finishing pass on Columns and the details pane.

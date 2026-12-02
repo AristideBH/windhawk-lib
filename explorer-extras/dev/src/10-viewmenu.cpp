@@ -192,7 +192,7 @@ bool CheckViewButton(WindowState* state, muxc::Button const& button) {
             layouts = mine == group;
         }
     }
-    if (items.Size() > 8 && layouts && (radios == 8 || hasOurs || radios >= 9)) {
+    if (items.Size() > 8 && layouts) {
         if (!hasOurs) {
             AddMenuEntry(state, items);
         }

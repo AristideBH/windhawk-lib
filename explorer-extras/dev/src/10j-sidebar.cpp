@@ -50,6 +50,7 @@ struct SidebarPanel {
     int passWidth = 0;        // The strip at its right edge over Explorer's own splitter (pixels).
     LONG splitX = 0;          // Where that splitter starts, in screen pixels.
     bool uncovered = false;   // A drag on the splitter: the island leaves it free while it lasts, so Explorer resizes.
+    ULONGLONG touchUncoverUntil = 0;  // After a touch or pen press on the grip: the splitter stays free until then, for the next touch.
     LONG coverLogged = -1;    // The left cover's width last written to the log.
     double iconScale = 0;     // The scale the icons were read at: another one (the window moved screens) reads them again.
     muxc::Border grip{nullptr};  // The strip over Explorer's splitter, with the resize cursor.
@@ -1000,7 +1001,10 @@ void SidebarMakeEdge(WindowState* state, SidebarPanel* panel, muxc::Grid const& 
         if (!panel || panel->passWidth <= 0 || !panel->bridge || panel->uncovered) {
             return;
         }
-        if (args.Pointer().PointerDeviceType() != winrt::Microsoft::UI::Input::PointerDeviceType::Mouse) {
+        bool mouse = args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse;
+        // A mouse press is handed over only when it is the primary button's: another button does nothing here, and no button press is
+        // made that the user did not make.
+        if (mouse && !args.GetCurrentPoint(nullptr).Properties().IsLeftButtonPressed()) {
             return;
         }
         args.Handled(true);
@@ -1009,14 +1013,22 @@ void SidebarMakeEdge(WindowState* state, SidebarPanel* panel, muxc::Grid const& 
         r.right -= panel->passWidth;
         panel->bridge.MoveAndResize(winrt::Windows::Graphics::RectInt32{r.left, r.top, r.right - r.left, r.bottom - r.top});
         panel->rect = r;
-        // The press again, now on the splitter: up, then down, where the pointer is.
-        INPUT input[2] = {};
-        input[0].type = INPUT_MOUSE;
-        input[0].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-        input[1].type = INPUT_MOUSE;
-        input[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-        SendInput(2, input, sizeof(INPUT));
-        LogVerbose(L"sidebar: the splitter takes the drag");
+        if (mouse) {
+            // The press again, now on the splitter: up, then down, where the pointer is. The injected button is the physical one:
+            // with the buttons swapped, the primary button is the right one.
+            bool swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+            INPUT input[2] = {};
+            input[0].type = INPUT_MOUSE;
+            input[0].mi.dwFlags = swapped ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP;
+            input[1].type = INPUT_MOUSE;
+            input[1].mi.dwFlags = swapped ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN;
+            SendInput(2, input, sizeof(INPUT));
+            LogVerbose(L"sidebar: the splitter takes the drag");
+        } else {
+            // Touch and pen: nothing is injected. The island stays off the splitter for a moment, so that the next touch reaches it.
+            panel->touchUncoverUntil = GetTickCount64() + 2000;
+            LogVerbose(L"sidebar: the splitter is free for the next touch");
+        }
     }));
     root.Children().Append(grip);
     panel->grip = grip;
@@ -1144,8 +1156,11 @@ void SidebarTick() {
                 bool splitterHolds = captured && GetAncestor(captured, GA_ROOT) == state->topLevel &&
                                      captured != (HWND)panel->bridge.WindowId().Value &&
                                      GetParent(captured) != (HWND)panel->bridge.WindowId().Value;
-                if (splitterHolds || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+                // After a touch or a pen the island stays off the splitter for a moment even though no button is down.
+                bool touchWindow = panel->touchUncoverUntil && GetTickCount64() < panel->touchUncoverUntil;
+                if (splitterHolds || (!touchWindow && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000))) {
                     panel->uncovered = false;
+                    panel->touchUncoverUntil = 0;
                 }
             }
             if (panel->uncovered) {
