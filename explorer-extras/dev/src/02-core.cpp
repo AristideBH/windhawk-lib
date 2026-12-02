@@ -113,6 +113,7 @@ struct ModalScope {
 std::atomic<bool> g_follow{true};
 std::atomic<bool> g_autoFolderSize{false};  // A folder's size is counted when it is selected; off, a button counts it.
 std::atomic<bool> g_detailsPane{true};     // The merged details pane.
+std::atomic<bool> g_columnNotice{true};        // A notice in an empty column, and a spinner while one loads.
 std::atomic<int> g_paneWanted{-1};  // What the user chose last for the details pane: 1 shown, 0 hidden, -1 not chosen yet.
 std::atomic<bool> g_previewRedirect{true};  // The Preview pane shows the merged pane.
 std::atomic<bool> g_panePreview{true};      // Documents and code get their real preview in the pane.
@@ -143,7 +144,8 @@ std::atomic<bool> g_rememberWidth{true};
 std::atomic<bool> g_rememberLayout{true};
 std::atomic<bool> g_remoteMarks{true};   // Fixed: the marks of cloud, network and device items.
 std::atomic<bool> g_desktopRealOnly{false};
-std::atomic<int> g_backgroundMode{0};  // 0 Explorer, 1 theme
+std::atomic<int> g_backgroundMode{0};  // 0 Explorer, 1 theme, 2 acrylic, 3 Mica, 4 Mica Alt
+std::atomic<int> g_paneBackground{-1};     // The same for the details pane
 std::atomic<int> g_styleVersion{0};
 std::atomic<int> g_minWidth{160};
 std::atomic<int> g_maxWidth{420};
@@ -326,6 +328,8 @@ struct Entry {
     // 2 on a network location, 3 on a device such as a phone, 4 a cloud file
     // kept on this device, 5 a cloud file that is downloaded.
     int remote = 0;
+    // A hidden item (shown when Explorer shows hidden items): its icon is dimmed, as in Explorer's own views.
+    bool ghosted = false;
     // A shortcut to a folder: it opens as that folder, in the next column.
     Pidl linkTarget;
 };

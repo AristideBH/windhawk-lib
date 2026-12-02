@@ -163,10 +163,22 @@
         {
           "value": "theme",
           "label": "Theme colour"
+        },
+        {
+          "value": "acrylic",
+          "label": "Acrylic"
+        },
+        {
+          "value": "mica",
+          "label": "Mica"
+        },
+        {
+          "value": "micaAlt",
+          "label": "Mica Alt"
         }
       ],
       "name": "Panel background",
-      "description": "Explorer uses its own file list colour. Theme uses the standard dark or light colour.",
+      "description": "Explorer uses its own file list colour. Theme uses the standard dark or light colour. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer (for example with Windows 11 File Explorer Styler).",
       "needs": "rebuild",
       "sub": "layout"
     },
@@ -179,6 +191,16 @@
       "description": "The chevron of the folder you came from sits in a round accent badge, instead of a muted one.",
       "needs": "rebuild",
       "sub": "layout"
+    },
+    {
+      "id": "columnNotice",
+      "group": "columns",
+      "type": "bool",
+      "default": true,
+      "name": "Notice in an empty column, and while one loads",
+      "description": "A muted line in the column when the folder is empty, and a small spinner with Loading when a folder takes a moment to open.",
+      "needs": "now",
+      "sub": "content"
     },
     {
       "id": "oddRows",
@@ -268,6 +290,42 @@
       "name": "Count folder sizes by itself",
       "description": "A folder’s size, contents and types are counted when it is selected, which can use some CPU on a slow computer. Off, a button counts them when you ask.",
       "needs": "now"
+    },
+    {
+      "id": "paneBackground",
+      "group": "details",
+      "type": "enum",
+      "default": "same",
+      "options": [
+        {
+          "value": "same",
+          "label": "Same as the Columns panel"
+        },
+        {
+          "value": "explorer",
+          "label": "Explorer colour"
+        },
+        {
+          "value": "theme",
+          "label": "Theme colour"
+        },
+        {
+          "value": "acrylic",
+          "label": "Acrylic"
+        },
+        {
+          "value": "mica",
+          "label": "Mica"
+        },
+        {
+          "value": "micaAlt",
+          "label": "Mica Alt"
+        }
+      ],
+      "name": "Pane background",
+      "description": "Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer.",
+      "needs": "now",
+      "sub": "pane"
     },
     {
       "id": "livePreview",
@@ -432,6 +490,8 @@
     }
   ],
   "strings": {
+    "columns.empty": "This folder is empty",
+    "columns.loading": "Loading…",
     "menu.columns": "Columns",
     "pane.open": "Open",
     "pane.copypath": "Copy path",
@@ -447,6 +507,19 @@
     "pane.contains": "Contains",
     "pane.types": "Types",
     "pane.clicktocopy": "Click to copy",
+    "pane.device": "Device",
+    "pane.model": "Model",
+    "pane.windows": "Windows",
+    "pane.processor": "Processor",
+    "pane.memory": "Memory",
+    "pane.graphics": "Graphics",
+    "pane.uptime": "On for",
+    "pane.core": "1 core",
+    "pane.cores": "%d cores",
+    "pane.threads": "%d threads",
+    "pane.up.days": "%llu d %llu h",
+    "pane.up.hours": "%llu h %llu min",
+    "pane.up.minutes": "%llu min",
     "pane.more": "More details",
     "pane.less": "Fewer details",
     "pane.cantplay": "This file cannot be played.",
@@ -481,6 +554,8 @@
   },
   "fr": {
     "strings": {
+      "columns.empty": "Ce dossier est vide",
+      "columns.loading": "Chargement…",
       "menu.columns": "Colonnes",
       "pane.open": "Ouvrir",
       "pane.copypath": "Copier le chemin",
@@ -496,6 +571,19 @@
       "pane.contains": "Contient",
       "pane.types": "Types",
       "pane.clicktocopy": "Cliquer pour copier",
+      "pane.device": "Appareil",
+      "pane.model": "Modèle",
+      "pane.windows": "Windows",
+      "pane.processor": "Processeur",
+      "pane.memory": "Mémoire",
+      "pane.graphics": "Graphiques",
+      "pane.uptime": "Allumé depuis",
+      "pane.core": "1 cœur",
+      "pane.cores": "%d cœurs",
+      "pane.threads": "%d threads",
+      "pane.up.days": "%llu j %llu h",
+      "pane.up.hours": "%llu h %llu min",
+      "pane.up.minutes": "%llu min",
       "pane.more": "Plus de détails",
       "pane.less": "Moins de détails",
       "pane.cantplay": "Ce fichier ne peut pas être lu.",

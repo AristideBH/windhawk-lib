@@ -50,7 +50,7 @@ $before = @([System.Windows.Automation.AutomationElement]::RootElement.FindAll('
     (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'CabinetWClass'))))
 Start-Process explorer.exe -ArgumentList "`"$Path`""
 $window = $null
-for ($i = 0; $i -lt 50 -and -not $window; $i++) {
+for ($i = 0; $i -lt 150 -and -not $window; $i++) {  # Up to 30 s: the first window after a deploy is slow.
     Start-Sleep -Milliseconds 200
     $now = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children',
         (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'CabinetWClass')))

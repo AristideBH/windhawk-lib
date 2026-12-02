@@ -395,6 +395,7 @@ bool LabelsGroupEntries(std::wstring const& folderPath, SortSpec const& spec, Fo
             copy.launcher = from.launcher;
             copy.archive = from.archive;
             copy.remote = from.remote;
+            copy.ghosted = from.ghosted;
             if (from.linkTarget) {
                 copy.linkTarget.reset(ILClone(from.linkTarget.get()));
             }

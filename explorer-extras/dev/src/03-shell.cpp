@@ -20,7 +20,12 @@ bool PaneHandleAltP(HWND hwnd, LPMSG msg);  // 10d: Alt+P shows or hides the det
 
 using TranslateAcceleratorW_t = int(WINAPI*)(HWND, HACCEL, LPMSG);
 TranslateAcceleratorW_t TranslateAcceleratorW_Original;
+bool ColumnsShortcut(LPMSG msg);  // 10h3: Ctrl+Shift+9.
+
 int WINAPI TranslateAcceleratorW_Hook(HWND hwnd, HACCEL accel, LPMSG msg) {
+    if (!g_renaming && ColumnsShortcut(msg)) {
+        return 1;
+    }
     if (PaneHandleAltP(hwnd, msg)) {
         return 1;  // Taken: Explorer's Preview pane never opens.
     }
@@ -340,18 +345,39 @@ Pidl FolderLinkTarget(IShellFolder* folder, PCUITEMID_CHILD child) {
     }
     IShellItem* item = nullptr;
     if (SUCCEEDED(SHCreateItemWithParent(nullptr, folder, child, IID_PPV_ARGS(&item))) && item) {
-        IShellItem* target = nullptr;
-        if (SUCCEEDED(item->BindToHandler(nullptr, BHID_LinkTargetItem, IID_PPV_ARGS(&target))) &&
-            target) {
-            SFGAOF kind = 0;
-            if (SUCCEEDED(target->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &kind)) &&
-                (kind & SFGAO_FOLDER) && !(kind & SFGAO_STREAM)) {
-                PIDLIST_ABSOLUTE pidl = nullptr;
-                if (SUCCEEDED(SHGetIDListFromObject(target, &pidl)) && pidl) {
-                    result.reset(pidl);
+        // The link is resolved by IShellLink with SLR_NO_UI: the shell's own binding (BHID_LinkTargetItem) shows the "Problem with
+        // shortcut" box for a link whose target is gone, once for every such link of a folder (the Recent folder is full of them).
+        wchar_t* linkPath = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &linkPath)) && linkPath) {
+            IShellLinkW* link = nullptr;
+            if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) && link) {
+                IPersistFile* file = nullptr;
+                if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file))) && file) {
+                    if (SUCCEEDED(file->Load(linkPath, STGM_READ)) &&
+                        SUCCEEDED(link->Resolve(nullptr, SLR_NO_UI | SLR_NOSEARCH | SLR_NOUPDATE | SLR_NOLINKINFO | (500 << 16)))) {
+                        PIDLIST_ABSOLUTE pidl = nullptr;
+                        if (SUCCEEDED(link->GetIDList(&pidl)) && pidl) {
+                            IShellItem* target = nullptr;
+                            SFGAOF kind = 0;
+                            if (SUCCEEDED(SHCreateItemFromIDList(pidl, IID_PPV_ARGS(&target))) && target &&
+                                SUCCEEDED(target->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &kind)) && (kind & SFGAO_FOLDER) &&
+                                !(kind & SFGAO_STREAM)) {
+                                result.reset(pidl);
+                                pidl = nullptr;
+                            }
+                            if (target) {
+                                target->Release();
+                            }
+                            if (pidl) {
+                                CoTaskMemFree(pidl);
+                            }
+                        }
+                    }
+                    file->Release();
                 }
+                link->Release();
             }
-            target->Release();
+            CoTaskMemFree(linkPath);
         }
         item->Release();
     }
@@ -559,6 +585,8 @@ void GroupFallback(IShellFolder* folder, const SortSpec& spec,
 
     std::vector<int> ids(count, 0);
     std::vector<std::wstring> texts;  // Group titles, indexed by id.
+    std::vector<double> numbers;      // The number a title stands for, when the values are numbers (their order is the groups').
+    std::vector<bool> numberKnown;
     SYSTEMTIME nowLocal{};
     GetLocalTime(&nowLocal);
     int firstType = -1;
@@ -611,6 +639,8 @@ void GroupFallback(IShellFolder* folder, const SortSpec& spec,
             continue;
         }
         std::wstring text;
+        double numberOf = 0;
+        bool haveNumber = false;
         if (isName) {
             const std::wstring& name = result->entries[i].name;
             if (!name.empty()) {
@@ -622,14 +652,34 @@ void GroupFallback(IShellFolder* folder, const SortSpec& spec,
         } else if (value.vt == VT_BSTR && value.bstrVal) {
             text = value.bstrVal;
         } else if (value.vt != VT_EMPTY && value.vt != VT_NULL) {
-            // Numbers and the like: let OLE turn them into text.
-            VARIANT asText;
-            VariantInit(&asText);
-            if (SUCCEEDED(VariantChangeType(&asText, &value, 0, VT_BSTR)) &&
-                asText.bstrVal) {
-                text = asText.bstrVal;
+            // Numbers and the like: the property's own text for the value first (System.Home.Grouping 1 is "Quick access"), then
+            // what OLE makes of it.
+            PROPVARIANT asProperty;
+            PropVariantInit(&asProperty);
+            if (SUCCEEDED(VariantToPropVariant(&value, &asProperty))) {
+                PWSTR formatted = nullptr;
+                if (SUCCEEDED(PSFormatForDisplayAlloc(key, asProperty, PDFF_DEFAULT, &formatted)) && formatted) {
+                    text = formatted;
+                    CoTaskMemFree(formatted);
+                }
+                PropVariantClear(&asProperty);
             }
-            VariantClear(&asText);
+            VARIANT asNumber;
+            VariantInit(&asNumber);
+            if (SUCCEEDED(VariantChangeType(&asNumber, &value, 0, VT_R8))) {
+                numberOf = asNumber.dblVal;
+                haveNumber = true;
+            }
+            VariantClear(&asNumber);
+            if (text.empty()) {
+                VARIANT asText;
+                VariantInit(&asText);
+                if (SUCCEEDED(VariantChangeType(&asText, &value, 0, VT_BSTR)) &&
+                    asText.bstrVal) {
+                    text = asText.bstrVal;
+                }
+                VariantClear(&asText);
+            }
         }
         if (text.empty() && column >= 0) {
             SHELLDETAILS details{};
@@ -648,6 +698,10 @@ void GroupFallback(IShellFolder* folder, const SortSpec& spec,
         auto found = std::find(texts.begin(), texts.end(), text);
         if (found == texts.end()) {
             texts.push_back(text);
+            numbers.resize(texts.size(), 0);
+            numberKnown.resize(texts.size(), false);
+            numbers[texts.size() - 1] = numberOf;
+            numberKnown[texts.size() - 1] = haveNumber;
             ids[i] = (int)texts.size() - 1;
         } else {
             ids[i] = (int)(found - texts.begin());
@@ -677,12 +731,23 @@ void GroupFallback(IShellFolder* folder, const SortSpec& spec,
             return ascending ? a < b : a > b;
         });
     } else {
-        std::sort(order.begin(), order.end(),
-                  [ascending, &texts](int a, int b) {
-                      int cmp = StrCmpLogicalW(texts[a].c_str(),
-                                               texts[b].c_str());
-                      return ascending ? cmp < 0 : cmp > 0;
-                  });
+        bool allNumbers = !order.empty();
+        for (int id : order) {
+            allNumbers = allNumbers && id >= 0 && id < (int)numberKnown.size() && numberKnown[id];
+        }
+        if (allNumbers) {
+            // Values that are numbers keep their numeric order, whatever their titles are (Home: Quick access, Favorites, Recent).
+            std::sort(order.begin(), order.end(), [ascending, &numbers](int a, int b) {
+                return ascending ? numbers[a] < numbers[b] : numbers[a] > numbers[b];
+            });
+        } else {
+            std::sort(order.begin(), order.end(),
+                      [ascending, &texts](int a, int b) {
+                          int cmp = StrCmpLogicalW(texts[a].c_str(),
+                                                   texts[b].c_str());
+                          return ascending ? cmp < 0 : cmp > 0;
+                      });
+        }
     }
     std::vector<std::wstring> names;
     for (int id : order) {
@@ -843,8 +908,9 @@ void LoadFolder(PCIDLIST_ABSOLUTE folderPidl, const SortSpec& spec,
             entry.name = DisplayName(folder, child);
             // One call for what the row needs to know: each one is a round trip to a
             // phone's driver, and a camera folder holds thousands of items.
-            SFGAOF attributes = SFGAO_FOLDER | SFGAO_STREAM | SFGAO_FILESYSTEM | SFGAO_LINK;
+            SFGAOF attributes = SFGAO_FOLDER | SFGAO_STREAM | SFGAO_FILESYSTEM | SFGAO_LINK | SFGAO_GHOSTED;
             bool known = SUCCEEDED(folder->GetAttributesOf(1, (PCUITEMID_CHILD_ARRAY)&child, &attributes));
+            entry.ghosted = known && (attributes & SFGAO_GHOSTED);
             entry.folder = known && (attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM);
             if (!entry.folder && IsBrowsableArchive(folder, child, entry.name)) {
                 entry.folder = true;

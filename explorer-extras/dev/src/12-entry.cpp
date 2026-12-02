@@ -67,7 +67,9 @@ void LoadSettings() {
     g_desktopRealOnly = SettingBool(L"desktopRealOnly");
     {
         std::wstring mode = SettingText(L"background");
-        g_backgroundMode = mode == L"theme" ? 1 : 0;
+        g_backgroundMode = mode == L"theme" ? 1 : mode == L"acrylic" ? 2 : mode == L"mica" ? 3 : mode == L"micaAlt" ? 4 : 0;
+        auto own = [](std::wstring const& m) { return m == L"explorer" ? 0 : m == L"theme" ? 1 : m == L"acrylic" ? 2 : m == L"mica" ? 3 : m == L"micaAlt" ? 4 : -1; };
+        g_paneBackground = own(SettingText(L"paneBackground"));
     }
     g_styleVersion++;
     int minWidth = SettingInt(L"minWidth");
@@ -77,6 +79,7 @@ void LoadSettings() {
     g_follow = true;
     g_maxItems = SettingInt(L"maxItems");
     g_detailsPane = SettingBool(L"detailsPane");
+    g_columnNotice = SettingBool(L"columnNotice");
     g_previewRedirect = SettingBool(L"previewRedirect");
     g_paneAnim = SettingBool(L"paneAnimation");
     g_panePreview = SettingBool(L"livePreview");

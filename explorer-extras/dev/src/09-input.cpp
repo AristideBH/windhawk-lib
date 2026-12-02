@@ -1806,6 +1806,9 @@ void OnTick() {
             return;
         }
         state->ticks++;
+        for (auto& openColumn : state->columns) {
+            UpdateColumnNotice(openColumn.get());  // The spinner of a column that is slow, the setting switched on or off.
+        }
         ULONGLONG now = GetTickCount64();
         bool busy = state->building || state->pendingNav || state->selectChild || state->keepChild || state->rename || state->drag.column ||
                     state->reloadDue || state->postActionAt || state->postActionAt2 || state->syncSelAt ||
@@ -2138,7 +2141,10 @@ void OnTick() {
             state->shownDark = nowDark;
             state->rootGrid.RequestedTheme(nowDark ? mux::ElementTheme::Dark
                                                    : mux::ElementTheme::Light);
-            state->rootGrid.Background(PanelBackground(fileList, nowDark));
+            if (state->source) {
+                SetPanelBackdrop(state->source, g_backgroundMode);
+            }
+            state->rootGrid.Background(g_backgroundMode >= 2 ? Brush(0, 0, 0, 0) : PanelBackground(fileList, nowDark));
             Wh_Log(L"theme changed, panel background taken again");
         }
 
@@ -2228,7 +2234,27 @@ void OnTick() {
                 if (state->active >= 0 && state->active < (int)state->columns.size() &&
                     !state->rename) {
                     Column* column = state->columns[state->active].get();
-                    if (made[0]) {
+                    // The name in the box is an item the column already lists when it is the selected one that is renamed
+                    // (the Rename button): it is renamed in the column at once, with the others that are selected. A name
+                    // not listed yet is a new item: the column reads its folder again, then renames it.
+                    size_t listedAt = column->entries.size();
+                    for (size_t i = 0; i < column->entries.size(); i++) {
+                        if (column->entries[i].name == made) {
+                            listedAt = i;
+                            break;
+                        }
+                    }
+                    if (made[0] && listedAt < column->entries.size()) {
+                        std::vector<size_t> picked = SelectedEntries(column, column->list);
+                        bool inPicked = std::find(picked.begin(), picked.end(), listedAt) != picked.end();
+                        Wh_Log(L"Explorer's own rename box found for \"%s\", already listed: renamed in the column now (%d selected)", made,
+                               (int)picked.size());
+                        if (inPicked && picked.size() > 1) {
+                            BeginMultiRename(state, column, picked);
+                        } else {
+                            BeginRename(state, column, listedAt);
+                        }
+                    } else if (made[0]) {
                         Wh_Log(L"Explorer's own rename box found, \"%s\" is renamed in the column once it is listed", made);
                         state->renameName = made;
                         state->renameColumn = column;
@@ -2436,7 +2462,12 @@ void ShowPanel(WindowState* state) {
         scroller.Content(content);
 
         muxc::Grid root;
-        {
+        bool backdrop = g_backgroundMode >= 2;
+        if (backdrop) {
+            root.Background(Brush(0, 0, 0, 0));
+            state->shownDark = dark;
+            state->shownMode = g_backgroundMode;
+        } else {
             root.Background(PanelBackground(fileList, dark));
             state->shownDark = dark;
             state->shownMode = g_backgroundMode;
@@ -2519,6 +2550,9 @@ void ShowPanel(WindowState* state) {
         source.Initialize(
             winrt::Microsoft::UI::WindowId{(uint64_t)state->topLevel});
         source.Content(root);
+        if (backdrop) {
+            SetPanelBackdrop(source, g_backgroundMode);
+        }
 
         step = L"placing the panel";
         auto bridge = source.SiteBridge();

@@ -565,22 +565,44 @@ void LabelsFillSection(muxc::StackPanel const& host, LabelsPaths const& paths, s
 
 // The Tags section for the page of the details pane. Empty (collapsed) when labels are off or the selection has
 // no file system path.
+[[clang::no_destroy]] thread_local bool t_labelsSectionShownLast = false;  // The page before had a Tags section.
+
 muxc::StackPanel LabelsPaneSection(DetailsPane* pane) {
     muxc::StackPanel host;
     host.Spacing(6);
     auto paths = std::make_shared<std::vector<std::wstring>>();
+    bool taggable = g_labels;
     if (g_labels) {
         for (auto const& pidl : pane->shownItems) {
-            std::wstring path = pidl ? PathOf(pidl.get()) : std::wstring();
-            if (!path.empty()) {
-                paths->push_back(path);
+            // Only items on disk carry tags: This PC, a library, a phone have a name but no path to write to. One such item
+            // in the selection and the section does not show at all (rather than a line saying it cannot be done).
+            wchar_t path[MAX_PATH] = L"";
+            if (!pidl || !SHGetPathFromIDListW(pidl.get(), path) || !path[0]) {
+                taggable = false;
+                break;
             }
+            paths->push_back(path);
         }
     }
-    if (paths->empty()) {
+    if (!taggable || paths->empty()) {
         host.Visibility(mux::Visibility::Collapsed);
+        t_labelsSectionShownLast = false;
         return host;
     }
+    if (!t_labelsSectionShownLast) {
+        // It comes in: a short fade and slide, as the page's other parts.
+        host.Opacity(0);
+        host.Translation(winrt::Windows::Foundation::Numerics::float3{0, 8, 0});
+        host.OpacityTransition(mux::ScalarTransition());
+        host.TranslationTransition(mux::Vector3Transition());
+        Keep(host, host.Loaded(winrt::auto_revoke, [](Inspectable const& sender, mux::RoutedEventArgs const&) {
+            if (auto shown = sender.try_as<muxc::StackPanel>()) {
+                shown.Opacity(1);
+                shown.Translation(winrt::Windows::Foundation::Numerics::float3{0, 0, 0});
+            }
+        }));
+    }
+    t_labelsSectionShownLast = true;
     t_labelsSection.host = winrt::make_weak(host);
     t_labelsSection.paths = paths;
     LabelsFillSection(host, paths, std::wstring());

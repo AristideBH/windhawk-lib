@@ -134,8 +134,15 @@ void EntryTick() {
             if (state->menuItem) {
                 Wh_Log(L"Columns entry added at window creation, after %d ticks",
                     state->entryTries);
-            } else if (state->entryTries >= 40) {
-                Wh_Log(L"no View flyout found within 2 s of window creation, giving up");
+            } else if (state->entryTries == 40) {
+                // A busy window can take longer to build its command bar: look again, less often, for about 16 s more.
+                Wh_Log(L"no View flyout found within 2 s of window creation, still looking");
+                try {
+                    state->entryTimer.Interval(std::chrono::milliseconds(400));
+                } catch (...) {
+                }
+            } else if (state->entryTries >= 80) {
+                Wh_Log(L"no View flyout found within 18 s of window creation, giving up");
                 StopEntry(state);
             }
             return;
@@ -177,9 +184,14 @@ void EntryTick() {
                 }
                 StopEntry(state);
             }
-        } else if (state->entryTries >= 100) {
-            Wh_Log(L"no visible file list within 5 s, not restoring Columns");
-            StopEntry(state);
+        } else if (state->entryTries == 100) {
+            // No folder view yet (a page that is not a folder, such as Home on some builds, or a slow start): the restore
+            // keeps waiting for the first folder the window shows, at a slower pace (issue 6).
+            Wh_Log(L"no visible file list within 5 s, Columns will be restored when a folder is shown");
+            try {
+                state->entryTimer.Interval(std::chrono::milliseconds(400));
+            } catch (...) {
+            }
         }
     } catch (...) {
         LogHresult(L"EntryTick");
@@ -216,6 +228,10 @@ void OnTabCreated(HWND tab) {
     state->entryTries = 0;
     state->restoreSettle = 0;
     if (state->entryTimer && !state->entryStopped) {
+        try {
+            state->entryTimer.Interval(std::chrono::milliseconds(50));  // It may have slowed down, waiting for a folder.
+        } catch (...) {
+        }
         return;  // Still running. It waits for this tab now.
     }
     try {
@@ -538,7 +554,12 @@ void HookExtensions(HMODULE module) {
          &LabelsAppendMenuItem_Original,
          LabelsAppendMenuItem_Hook,
          true},
+        {{LR"(private: void __cdecl winrt::FileExplorerExtensions::implementation::MenuFlyoutControl::CreateMenuHelper(struct winrt::Microsoft::UI::Xaml::Controls::MenuFlyout &,struct winrt::Windows::Foundation::Collections::IVectorView<struct winrt::WindowsUdk::UI::MenuItem>))"},
+         &ContextCreateMenuHelper_Original,
+         ContextCreateMenuHelper_Hook,
+         true},
     };
+    ContextInstallClassicHooks();
     if (!WindhawkUtils::SetFunctionHook(TranslateAcceleratorW, TranslateAcceleratorW_Hook,
                                         &TranslateAcceleratorW_Original)) {
         Wh_Log(L"could not hook TranslateAcceleratorW, Backspace in the rename box may not work");
@@ -550,7 +571,8 @@ void HookExtensions(HMODULE module) {
     Wh_Log(L"HookSymbols returned %d, PointerPressedHandler=%p, Wave1=%p, InvokeMenuItem=%p",
         ok ? 1 : 0, (void*)PointerPressed_Original,
         (void*)PointerPressedWave1_Original, (void*)InvokeMenuItem_Original);
-    Wh_Log(L"OnDpiChanged=%p, labels menu hook=%p", (void*)DpiChanged_Original, (void*)LabelsAppendMenuItem_Original);
+    Wh_Log(L"OnDpiChanged=%p, labels menu hook=%p, right-click View hook=%p", (void*)DpiChanged_Original,
+           (void*)LabelsAppendMenuItem_Original, (void*)ContextCreateMenuHelper_Original);
     g_hooked = PointerPressed_Original || PointerPressedWave1_Original ||
                DpiChanged_Original;
 }
@@ -666,7 +688,7 @@ void CloseEverything() {
                     HidePanel(state, L"mod unloading");
                     RemoveMenuEntry(state);
                     ReleaseDetails(state);
-                    ReleaseEntry(state);
+                                    ReleaseEntry(state);
                     state->queue = nullptr;
                     delete state;
                     WaitForCoroutines();

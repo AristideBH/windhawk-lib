@@ -63,6 +63,13 @@ struct LabelsHookedFlyout {
 };
 [[clang::no_destroy]] thread_local std::vector<LabelsHookedFlyout> t_labelsFlyouts;
 
+}  // namespace
+
+// The right-click menu this thread built last, so an entry the mod added in it can close it (10h3).
+[[clang::no_destroy]] thread_local winrt::weak_ref<muxc::CommandBarFlyout> t_lastContextMenu;
+
+namespace {
+
 bool LabelsIsOurs(muxc::AppBarButton const& button) {
     return winrt::unbox_value_or<winrt::hstring>(button.Tag(), L"") == L"ee-labels";
 }
@@ -187,7 +194,14 @@ void WINAPI LabelsAppendMenuItem_Hook(void* self, void* flyout, void* menuItem) 
         }
     }
 #endif
-    if (!g_labels || g_unloading || !flyout) {
+    if (g_unloading || !flyout) {
+        return;
+    }
+    try {
+        t_lastContextMenu = winrt::make_weak(*(muxc::CommandBarFlyout*)flyout);
+    } catch (...) {
+    }
+    if (!g_labels) {
         return;
     }
     try {
