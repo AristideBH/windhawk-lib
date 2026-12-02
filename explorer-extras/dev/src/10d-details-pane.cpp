@@ -69,6 +69,7 @@ struct DetailsPane {
     // it), with a thin divider, and a grip that hands a drag to the splitter .
     int passWidth = 0;          // The splitter's width under the island's left edge (pixels), 0 when there is none.
     bool uncovered = false;     // A drag on the splitter: the island leaves it free until the splitter holds the mouse.
+    ULONGLONG touchUncoverUntil = 0;  // After a touch or pen press on the grip: the splitter stays free until then, for the next touch.
     muxc::Border grip{nullptr};
     double insetShown = -1;     // The left inset last given to the page (DIPs).
     mux::UIElement preview{nullptr};  // The big preview: the only part that slides with the direction.
@@ -2751,6 +2752,8 @@ bool PaneHandleAltP(HWND hwnd, LPMSG msg) {
 // that it holds in every language.
 muxc::ToggleMenuFlyoutItem PaneNavItem(DetailsPane* pane);
 
+void PaneMenuRestore(DetailsPane* pane, bool menuOnly = false);
+
 void PaneMenuSetup(WindowState* state, ItemsVector const& items) {
     DetailsPane* pane = state->details;
     if (!pane || !g_detailsPane || g_unloading) {
@@ -2760,6 +2763,11 @@ void PaneMenuSetup(WindowState* state, ItemsVector const& items) {
         uint32_t at = 0;
         if (pane->menuToggle && pane->menuItems == items && items.IndexOf(pane->menuToggle, at)) {
             return;
+        }
+        if (pane->menuToggle) {
+            // Explorer made the View menu again: what was done to the old one is undone (its entries put back, our handlers revoked),
+            // so it does not keep our entry or its handler.
+            PaneMenuRestore(pane, true);
         }
         int radios = 0;
         bool separated = false;
@@ -3014,11 +3022,11 @@ void PaneToolbarSetup(WindowState* state, mux::DependencyObject const& node) {
     }
 }
 
-void PaneMenuRestore(DetailsPane* pane) {
+void PaneMenuRestore(DetailsPane* pane, bool menuOnly) {
     // Explorer keeps these elements (its toolbar and menu) after the mod is gone: a click that
     // reaches a handler whose code is unmapped would crash it. They are revoked first, each alone.
     try {
-        if (pane->toolToggle && pane->toolClickToken.value) {
+        if (!menuOnly && pane->toolToggle && pane->toolClickToken.value) {
             pane->toolToggle.Click(pane->toolClickToken);
         }
     } catch (...) {
@@ -3037,27 +3045,31 @@ void PaneMenuRestore(DetailsPane* pane) {
         }
     } catch (...) {
     }
-    pane->toolClickToken = {};
+    if (!menuOnly) {
+        pane->toolClickToken = {};
+    }
     pane->menuClickToken = {};
     pane->navClickToken = {};
     try {
-        if (pane->toolToggle && pane->toolBar) {
+        if (!menuOnly && pane->toolToggle && pane->toolBar) {
             uint32_t at = 0;
             if (pane->toolBar.PrimaryCommands().IndexOf(pane->toolToggle.as<muxc::ICommandBarElement>(), at)) {
                 pane->toolBar.PrimaryCommands().RemoveAt(at);
             }
         }
-        if (pane->toolNative) {
-            if (pane->toolIcon) {
-                pane->toolToggle.Icon(nullptr);
-                PaneSetButtonIcon(pane->toolNative, pane->toolIcon);
+        if (!menuOnly) {
+            if (pane->toolNative) {
+                if (pane->toolIcon) {
+                    pane->toolToggle.Icon(nullptr);
+                    PaneSetButtonIcon(pane->toolNative, pane->toolIcon);
+                }
+                pane->toolNative.Visibility(mux::Visibility::Visible);
             }
-            pane->toolNative.Visibility(mux::Visibility::Visible);
+            pane->toolToggle = nullptr;
+            pane->toolBar = nullptr;
+            pane->toolNative = nullptr;
+            pane->toolIcon = nullptr;
         }
-        pane->toolToggle = nullptr;
-        pane->toolBar = nullptr;
-        pane->toolNative = nullptr;
-        pane->toolIcon = nullptr;
 
         if (pane->menuItems && pane->navEntry) {
             uint32_t at = 0;
@@ -3155,7 +3167,8 @@ void PaneShow(WindowState* state, DetailsPane* pane, std::wstring const& key, st
         // Each page has the pane's own background, so a page that fades in covers the one before. Over a system backdrop
         // (acrylic or Mica) the page is clear, and replaces the one before instead of fading over it.
         muxc::Grid layer;
-        bool clear = IslandBackgroundMode(g_paneBackground) >= 2;
+        // From the background the island shows, not from the setting: right after a switch the island still has the old one.
+        bool clear = (pane->bgMode == -99 ? IslandBackgroundMode(g_paneBackground) : pane->bgMode) >= 2;
         if (!clear && pane->body) {
             layer.Background(pane->body.Background());
         }
@@ -3328,8 +3341,13 @@ void PaneCreateIsland(WindowState* state, DetailsPane* pane, RECT const& r) {
         }
         Keep(grip, grip.PointerPressed(winrt::auto_revoke, [state](Inspectable const&, mux::Input::PointerRoutedEventArgs const& args) {
             DetailsPane* p = state->details;
-            if (!p || p->passWidth <= 0 || !p->bridge || p->uncovered ||
-                args.Pointer().PointerDeviceType() != winrt::Microsoft::UI::Input::PointerDeviceType::Mouse) {
+            if (!p || p->passWidth <= 0 || !p->bridge || p->uncovered) {
+                return;
+            }
+            bool mouse = args.Pointer().PointerDeviceType() == winrt::Microsoft::UI::Input::PointerDeviceType::Mouse;
+            // A mouse press is handed over only when it is the primary button's: another button (a click for a menu) does nothing
+            // here, and no button press is made that the user did not make.
+            if (mouse && !args.GetCurrentPoint(nullptr).Properties().IsLeftButtonPressed()) {
                 return;
             }
             args.Handled(true);
@@ -3338,13 +3356,23 @@ void PaneCreateIsland(WindowState* state, DetailsPane* pane, RECT const& r) {
             r.left += p->passWidth;
             p->bridge.MoveAndResize(winrt::Windows::Graphics::RectInt32{r.left, r.top, r.right - r.left, r.bottom - r.top});
             p->rect = r;
-            INPUT input[2] = {};  // The press again, now on the splitter.
-            input[0].type = INPUT_MOUSE;
-            input[0].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-            input[1].type = INPUT_MOUSE;
-            input[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-            SendInput(2, input, sizeof(INPUT));
-            LogVerbose(L"details pane: the splitter takes the drag");
+            if (mouse) {
+                // The press again, now on the splitter. The injected button is the physical one: with the buttons swapped, the
+                // primary button is the right one.
+                bool swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+                INPUT input[2] = {};
+                input[0].type = INPUT_MOUSE;
+                input[0].mi.dwFlags = swapped ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP;
+                input[1].type = INPUT_MOUSE;
+                input[1].mi.dwFlags = swapped ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN;
+                SendInput(2, input, sizeof(INPUT));
+                LogVerbose(L"details pane: the splitter takes the drag");
+            } else {
+                // Touch and pen: nothing is injected. The island stays off the splitter for a moment, so that the next touch
+                // reaches it and drags it.
+                p->touchUncoverUntil = GetTickCount64() + 2000;
+                LogVerbose(L"details pane: the splitter is free for the next touch");
+            }
         }));
         root.Children().Append(grip);
         pane->grip = grip;
@@ -3563,8 +3591,11 @@ void PaneStep(WindowState* state, DetailsPane* pane) {
             HWND island = pane->bridge ? (HWND)pane->bridge.WindowId().Value : nullptr;
             bool splitterHolds = captured && GetAncestor(captured, GA_ROOT) == state->topLevel && captured != island &&
                                  GetParent(captured) != island;
-            if (splitterHolds || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+            // After a touch or a pen the island stays off the splitter for a moment even though no button is down.
+            bool touchWindow = pane->touchUncoverUntil && GetTickCount64() < pane->touchUncoverUntil;
+            if (splitterHolds || (!touchWindow && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000))) {
                 pane->uncovered = false;
+                pane->touchUncoverUntil = 0;
             }
         }
         if (pane->passWidth <= 0) {

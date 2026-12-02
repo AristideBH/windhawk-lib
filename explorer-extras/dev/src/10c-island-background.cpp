@@ -8,25 +8,27 @@ int IslandBackgroundMode(int own) {
     return own < 0 ? g_backgroundMode.load() : own;
 }
 
-// Sets the backdrop of `source` and the background of `grid` for `mode`.
-void IslandBackgroundApply(mux::Hosting::DesktopWindowXamlSource const& source, muxc::Panel const& grid, int mode,
-                           HWND topLevel, bool dark) {
+// Sets the backdrop of `source` and the background of `grid` for `mode`. False when what was asked could not be done yet (Explorer's
+// list colour is not there to sample): the background is the theme's meanwhile, and the caller asks again.
+bool IslandBackgroundApply(mux::Hosting::DesktopWindowXamlSource const& source, muxc::Panel const& grid, int mode,
+                           HWND topLevel) {
     SetPanelBackdrop(source, mode);
     if (mode >= 2) {
         grid.Background(Brush(0, 0, 0, 0));
-        return;
+        return true;
     }
     if (mode == 0) {
         HWND fileList = topLevel ? FindVisibleChild(topLevel, L"SHELLDLL_DefView") : nullptr;
         COLORREF sampled = fileList ? SampleListBackground(fileList) : CLR_INVALID;
         if (sampled != CLR_INVALID) {
             grid.Background(Brush(255, GetRValue(sampled), GetGValue(sampled), GetBValue(sampled)));
-            return;
+            return true;
         }
     }
     grid.Background(LoadXaml(std::wstring(L"<Grid ") + kXamlNs + L" Background='{ThemeResource SolidBackgroundFillColorBaseBrush}'/>")
                         .as<muxc::Grid>()
                         .Background());
+    return mode != 0;
 }
 
 // On an island's tick: applies the background again when its mode or the theme changed since it was last set.
@@ -39,10 +41,13 @@ void IslandBackgroundTick(mux::Hosting::DesktopWindowXamlSource const& source, m
     if (*shownMode == mode && (*shownDark == dark || mode >= 2)) {
         return;
     }
-    *shownMode = mode;
-    *shownDark = dark;
     try {
-        IslandBackgroundApply(source, grid, mode, topLevel, dark);
+        // Recorded only once it is applied: a failed apply, or a sample of Explorer's colour taken before its list is ready, is
+        // tried again on the next tick.
+        if (IslandBackgroundApply(source, grid, mode, topLevel)) {
+            *shownMode = mode;
+            *shownDark = dark;
+        }
     } catch (...) {
         LogHresult(L"island background");
     }

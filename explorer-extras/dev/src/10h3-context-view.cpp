@@ -110,6 +110,12 @@ void WINAPI ContextCreateMenuHelper_Hook(void* self, void* flyout, void* items) 
         if (group.empty()) {
             return;  // No checked layout: not the View submenu.
         }
+        // After the separator View has Expand and Collapse all groups; Sort by and Group by have Ascending and Descending, radio items.
+        for (uint32_t i = 9; i < list.Size(); i++) {
+            if (list.GetAt(i).try_as<muxc::RadioMenuFlyoutItem>()) {
+                return;
+            }
+        }
         muxc::RadioMenuFlyoutItem entry;
         entry.Text(Str(L"menu.columns"));
         entry.Name(L"WindhawkContextColumns");  // The toolbar's View menu takes it out again if this menu is that one (10).
@@ -182,6 +188,12 @@ HMENU ContextAddClassicEntry(HMENU menu, UINT flags, WindowState** stateOut) {
     item.dwTypeData = text.data();
     if (!InsertMenuItemW(view, 8, TRUE, &item)) {
         return nullptr;
+    }
+    if (state->on) {
+        // Columns is the layout shown: Explorer's own mark on its hidden view's layout comes off, or two would show.
+        for (int i = 0; i < 8; i++) {
+            CheckMenuItem(view, i, MF_BYPOSITION | MF_UNCHECKED);
+        }
     }
     *stateOut = state;
     LogVerbose(L"right-click menu (classic): Columns added to View, window=%p", (void*)state->topLevel);

@@ -63,12 +63,8 @@ struct LabelsHookedFlyout {
 };
 [[clang::no_destroy]] thread_local std::vector<LabelsHookedFlyout> t_labelsFlyouts;
 
-}  // namespace
-
 // The right-click menu this thread built last, so an entry the mod added in it can close it (10h3).
 [[clang::no_destroy]] thread_local winrt::weak_ref<muxc::CommandBarFlyout> t_lastContextMenu;
-
-namespace {
 
 bool LabelsIsOurs(muxc::AppBarButton const& button) {
     return winrt::unbox_value_or<winrt::hstring>(button.Tag(), L"") == L"ee-labels";

@@ -773,11 +773,19 @@ std::wstring MenuVerbOf(IContextMenu* menu, UINT id, UINT idFirst) {
 }
 
 // Explorer gives a right-click menu its view as site before using it; some programs' menu handlers rely on it (they ask it for
-// the window, the browser). The mod's menus get the same: Explorer's own view, which stays alive behind the columns.
-bool MenuGiveSite(WindowState* state, IContextMenu* menu) {
+// the window, the browser). The mod's menus get the same: Explorer's own view, which stays alive behind the columns. When `folder`
+// is given, only if the view shows that folder (it follows the active column, and a handler asks its site for the folder and the
+// selection: a view on another folder would answer for it).
+bool MenuGiveSite(WindowState* state, IContextMenu* menu, PCIDLIST_ABSOLUTE folder = nullptr) {
     IShellBrowser* browser = state ? BrowserOf(state->topLevel) : nullptr;
     IShellView* view = nullptr;
     bool sited = false;
+    if (browser && folder) {
+        Pidl shown = CurrentFolder(browser);
+        if (!shown || !ILIsEqual(shown.get(), folder)) {
+            return false;
+        }
+    }
     if (browser && SUCCEEDED(browser->QueryActiveShellView(&view)) && view) {
         sited = SUCCEEDED(IUnknown_SetSite(menu, view));
         view->Release();
@@ -864,10 +872,8 @@ void RunContextCommand(UINT id) {
                                 column->entries[entry].child.get()));
                         }
                     }
-                    wchar_t verb[260] = L"";
-                    menu->GetCommandString(
-                        id - idFirst, GCS_VERBW, nullptr,
-                        (char*)verb, ARRAYSIZE(verb));
+                    std::wstring verbText = MenuVerbOf(menu, id, idFirst);
+                    const wchar_t* verb = verbText.c_str();
                     Wh_Log(L"context menu verb \"%s\"", verb);
                     if (!_wcsicmp(verb, L"copy") || !_wcsicmp(verb, L"cut")) {
                         CopyOrCut(state, column, entries,
@@ -996,13 +1002,9 @@ void FillFlyoutItems(WindowState* state, HMENU menu,
             if (info.hSubMenu) {
                 continue;
             }
-            wchar_t verb[260] = L"";
-            if (state->context->menu) {
-                state->context->menu->GetCommandString(info.wID - state->context->idFirst,
-                                                       GCS_VERBW, nullptr, (char*)verb,
-                                                       ARRAYSIZE(verb));
-            }
-            if (_wcsicmp(verb, L"copy") != 0) {
+            std::wstring verbText = state->context->menu ? MenuVerbOf(state->context->menu, info.wID, state->context->idFirst)
+                                                          : std::wstring();
+            if (_wcsicmp(verbText.c_str(), L"copy") != 0) {
                 continue;
             }
         }
@@ -2034,11 +2036,6 @@ struct MenuBuilder {
     bool styled = false;       // The presenter has no padding of its own.
     muxc::Grid quickHeader{nullptr};  // The quick row and the line under it, to put them under the list
     mux::UIElement quickLine{nullptr};  // when the menu opens upwards.
-    // A menu asked in another island than the columns': its window and scale, for the click-outside watch, and whether the menu
-    // may go past that island's edge (a narrow one would cut it).
-    HWND hostWindow = nullptr;
-    double hostScale = 0;
-    bool unconstrained = false;
 
     MenuBuilder(WindowState* owner, double minWidth, bool toolbarFallback)
         : state(owner), toolbarIcons(toolbarFallback) {
@@ -2262,9 +2259,6 @@ struct MenuBuilder {
             button.Flyout(spec.submenu);
             // Like a cascading menu: beside the row, top aligned with it.
             spec.submenu.Placement(muxc::Primitives::FlyoutPlacementMode::RightEdgeAlignedTop);
-            if (unconstrained) {
-                spec.submenu.ShouldConstrainToRootBounds(false);  // Opened in a narrow island: not cut at its edge.
-            }
             auto sub = spec.submenu;
             // Weak: a handler that holds the element it is on keeps both alive for as long as the window.
             auto weakSub = winrt::make_weak(sub);
@@ -2386,9 +2380,6 @@ struct MenuBuilder {
         if (styled && g_presenterStyle) {
             flyout.FlyoutPresenterStyle(g_presenterStyle);
         }
-        if (unconstrained) {
-            flyout.ShouldConstrainToRootBounds(false);
-        }
         state->context->flyout = flyout;
         // Opened upwards, the quick row goes under the list so that it stays next to the pointer.
         {
@@ -2424,11 +2415,9 @@ struct MenuBuilder {
         // flyout's own light dismiss does not see it.
         try {
             auto rootCopy = root;
-            HWND hostWnd = hostWindow;
-            double hostZoom = hostScale;
             auto timer = state->queue.CreateTimer();
             timer.Interval(std::chrono::milliseconds(40));
-            Keep(timer, timer.Tick(winrt::auto_revoke, [rootCopy, hostWnd, hostZoom](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
+            Keep(timer, timer.Tick(winrt::auto_revoke, [rootCopy](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
                 WindowState* st = StateForThisThread(false);
                 if (!st || !st->context || !st->context->flyout || g_unloading) {
                     sender.Stop();
@@ -2436,12 +2425,11 @@ struct MenuBuilder {
                 }
                 auto& ctx = *st->context;
                 bool down = (GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000;
-                HWND island = hostWnd ? hostWnd : (st->bridge ? (HWND)st->bridge.WindowId().Value : nullptr);
-                if (down && !ctx.wasDown && !ctx.openSub && island && (hostWnd || st->rootGrid)) {
+                HWND island = st->bridge ? (HWND)st->bridge.WindowId().Value : nullptr;
+                if (down && !ctx.wasDown && !ctx.openSub && island && st->rootGrid) {
                     try {
                         auto topLeft = rootCopy.TransformToVisual(nullptr).TransformPoint(winrt::Windows::Foundation::Point{0, 0});
-                        double scale = hostWnd ? (hostZoom > 0 ? hostZoom : 1.0)
-                                               : (st->rootGrid.XamlRoot() ? st->rootGrid.XamlRoot().RasterizationScale() : 1.0);
+                        double scale = st->rootGrid.XamlRoot() ? st->rootGrid.XamlRoot().RasterizationScale() : 1.0;
                         POINT corner = {(LONG)(topLeft.X * scale), (LONG)(topLeft.Y * scale)};
                         ClientToScreen(island, &corner);
                         RECT box = {corner.x - 3, corner.y - 3, corner.x + (LONG)(rootCopy.ActualWidth() * scale) + 3,
@@ -2523,7 +2511,7 @@ void ShowItemFlyout(WindowState* state, Column* column, muxc::ListView const& li
             Wh_Log(L"context menu: no IContextMenu, hr=0x%08lX", hr);
             return;
         }
-        bool sited = MenuGiveSite(state, menu);
+        bool sited = MenuGiveSite(state, menu, column->folder.get());
         HMENU hmenu = CreatePopupMenu();
         hr = menu->QueryContextMenu(hmenu, 0, 1, 0x7FFF,
                                     CMF_NORMAL | CMF_EXPLORE | CMF_CANRENAME);
@@ -2870,6 +2858,14 @@ bool LayoutSubmenuShape(HMENU sub) {
             return false;
         }
     }
+    // After the separator View has Expand and Collapse all groups; Sort by and Group by have Ascending and Descending, radio items.
+    for (int j = 9; j < count && j < 40; j++) {
+        MENUITEMINFOW info = {sizeof(info)};
+        info.fMask = MIIM_FTYPE;
+        if (GetMenuItemInfoW(sub, j, TRUE, &info) && (info.fType & MFT_RADIOCHECK)) {
+            return false;
+        }
+    }
     return radio;
 }
 
@@ -2977,11 +2973,8 @@ void AddBackgroundRows(WindowState* state, MenuBuilder& builder) {
         if (text.empty()) {
             continue;
         }
-        wchar_t verb[260] = L"";
-        if (!info.hSubMenu) {
-            menu->GetCommandString(info.wID - context->idFirst, GCS_VERBW, nullptr, (char*)verb, ARRAYSIZE(verb));
-            verb[ARRAYSIZE(verb) - 1] = 0;
-        }
+        std::wstring verbText = info.hSubMenu ? std::wstring() : MenuVerbOf(menu, info.wID, context->idFirst);
+        const wchar_t* verb = verbText.c_str();
         LogVerbose(L"background menu entry %d: id=%u verb=\"%s\" text=\"%s\"%s", i, info.wID, verb, text.c_str(),
                    info.hSubMenu ? L" (submenu)" : L"");
         if (!_wcsicmp(verb, L"paste") || !_wcsicmp(verb, L"refresh") || !_wcsicmp(verb, L"properties")) {
@@ -2996,7 +2989,7 @@ void AddBackgroundRows(WindowState* state, MenuBuilder& builder) {
         spec.icon = OfficialIconName(verb);
         if (info.hSubMenu) {
             InitSubmenu(state, info.hSubMenu, i);
-            bool isView = LayoutSubmenuShape(info.hSubMenu);
+            bool isView = submenusAfterView < 0 && LayoutSubmenuShape(info.hSubMenu);  // View is the first submenu.
             muxc::MenuFlyout sub;
             // The View list has no check mark: Columns is the layout shown, and Explorer's own mark would be on another.
             FillFlyoutItems(state, info.hSubMenu, sub.Items(), 1, nullptr, isView);
@@ -3065,13 +3058,9 @@ void AddBackgroundRows(WindowState* state, MenuBuilder& builder) {
             } else {
                 // New: the submenu that makes a folder.
                 for (int k = 0, n = GetMenuItemCount(info.hSubMenu); k < n && k < 40; k++) {
-                    wchar_t subVerb[260] = L"";
                     UINT subId = GetMenuItemID(info.hSubMenu, k);
-                    if (subId != (UINT)-1 && subId >= context->idFirst) {
-                        menu->GetCommandString(subId - context->idFirst, GCS_VERBW, nullptr, (char*)subVerb, ARRAYSIZE(subVerb));
-                        subVerb[ARRAYSIZE(subVerb) - 1] = 0;
-                    }
-                    if (!_wcsicmp(subVerb, L"NewFolder")) {
+                    std::wstring subVerb = subId != (UINT)-1 ? MenuVerbOf(menu, subId, context->idFirst) : std::wstring();
+                    if (!_wcsicmp(subVerb.c_str(), L"NewFolder")) {
                         spec.icon = L"windows.newitem";
                         break;
                     }

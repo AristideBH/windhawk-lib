@@ -67,9 +67,41 @@ const wchar_t* DeviceArchitecture() {
     return L"";
 }
 
-// The display adapters Windows lists, without the ones that are not a card or a chip (the basic and remote drivers).
-std::vector<std::wstring> DeviceGraphicsNames() {
+// The display adapters that are present, from DXGI (the registry class key also keeps those of a card that was taken out), without
+// the software ones (the basic render driver). Empty when DXGI does not answer.
+std::vector<std::wstring> DeviceGraphicsFromDxgi() {
     std::vector<std::wstring> names;
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || !factory) {
+        return names;
+    }
+    IDXGIAdapter1* adapter = nullptr;
+    for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; i++) {
+        DXGI_ADAPTER_DESC1 desc = {};
+        if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+            std::wstring name = desc.Description;
+            for (const wchar_t* mark : {L"(R)", L"(TM)", L"(r)", L"(tm)"}) {
+                for (size_t at; (at = name.find(mark)) != std::wstring::npos;) {
+                    name.erase(at, wcslen(mark));
+                }
+            }
+            if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end()) {
+                names.push_back(name);
+            }
+        }
+        adapter->Release();
+    }
+    factory->Release();
+    return names;
+}
+
+// The display adapters Windows lists in the registry, without the ones that are not a card or a chip (the basic and remote drivers):
+// the fallback when DXGI does not answer.
+std::vector<std::wstring> DeviceGraphicsNames() {
+    std::vector<std::wstring> names = DeviceGraphicsFromDxgi();
+    if (!names.empty()) {
+        return names;
+    }
     const wchar_t* classKey = L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}";
     for (int i = 0; i < 12; i++) {
         wchar_t sub[400];
@@ -201,9 +233,11 @@ std::vector<PaneRow> DeviceInfoRows() {
     if (!graphics.empty()) {
         rows.push_back({Str(L"pane.graphics"), graphics});
     }
+#ifdef EXTRAS_VERBOSE
     for (auto const& row : rows) {
         LogVerbose(L"device info: %s = %s", row.label.c_str(), row.value.c_str());
     }
+#endif
     return rows;
 }
 

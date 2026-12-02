@@ -115,7 +115,9 @@ void EntryTick() {
             StopEntry(state);
             return;
         }
-        if (!state->sortMenuDone && g_labels && g_labelsGroup) {
+        // Looked for while the window is new only: with the restore waiting on a page that is not a folder, this would walk the
+        // XAML tree on every tick of the wait.
+        if (!state->sortMenuDone && g_labels && g_labelsGroup && state->entryTries < 150) {
             state->sortMenuDone = LabelsSortMenuTick(state);
         }
         if (!state->menuItem) {
@@ -183,6 +185,12 @@ void EntryTick() {
                     state->menuItem.IsChecked(true);
                 }
                 StopEntry(state);
+            }
+        } else if (state->entryTries == 400) {
+            // Two minutes on a page that is not a folder (Home): look rarely from now on.
+            try {
+                state->entryTimer.Interval(std::chrono::milliseconds(2000));
+            } catch (...) {
             }
         } else if (state->entryTries == 100) {
             // No folder view yet (a page that is not a folder, such as Home on some builds, or a slow start): the restore
@@ -688,7 +696,7 @@ void CloseEverything() {
                     HidePanel(state, L"mod unloading");
                     RemoveMenuEntry(state);
                     ReleaseDetails(state);
-                                    ReleaseEntry(state);
+                    ReleaseEntry(state);
                     state->queue = nullptr;
                     delete state;
                     WaitForCoroutines();

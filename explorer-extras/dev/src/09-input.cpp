@@ -2133,18 +2133,19 @@ void OnTick() {
         }
 
         // The theme changed: take the list's colour again.
+        int wantedMode = g_backgroundMode;
         if (state->rootGrid && fileList &&
-            (state->shownMode != g_backgroundMode ||
+            (state->shownMode != wantedMode ||
              (state->ticks % 20 == 0 && IsDarkMode() != state->shownDark))) {
-            state->shownMode = g_backgroundMode;
+            state->shownMode = wantedMode;
             bool nowDark = IsDarkMode();
             state->shownDark = nowDark;
             state->rootGrid.RequestedTheme(nowDark ? mux::ElementTheme::Dark
                                                    : mux::ElementTheme::Light);
             if (state->source) {
-                SetPanelBackdrop(state->source, g_backgroundMode);
+                SetPanelBackdrop(state->source, wantedMode);
             }
-            state->rootGrid.Background(g_backgroundMode >= 2 ? Brush(0, 0, 0, 0) : PanelBackground(fileList, nowDark));
+            state->rootGrid.Background(wantedMode >= 2 ? Brush(0, 0, 0, 0) : PanelBackground(fileList, nowDark));
             Wh_Log(L"theme changed, panel background taken again");
         }
 
@@ -2234,22 +2235,22 @@ void OnTick() {
                 if (state->active >= 0 && state->active < (int)state->columns.size() &&
                     !state->rename) {
                     Column* column = state->columns[state->active].get();
-                    // The name in the box is an item the column already lists when it is the selected one that is renamed
-                    // (the Rename button): it is renamed in the column at once, with the others that are selected. A name
-                    // not listed yet is a new item: the column reads its folder again, then renames it.
+                    // The name in the box is a SELECTED item of the column when it is the Rename button that was used: it is
+                    // renamed in the column at once, with the others that are selected. Display names are not unique (with the
+                    // extensions hidden, report.docx and report.pdf are both "report"), so only a selected entry counts. Any
+                    // other name is a new item: the column reads its folder again, then renames it.
+                    std::vector<size_t> picked = SelectedEntries(column, column->list);
                     size_t listedAt = column->entries.size();
-                    for (size_t i = 0; i < column->entries.size(); i++) {
-                        if (column->entries[i].name == made) {
+                    for (size_t i : picked) {
+                        if (i < column->entries.size() && column->entries[i].name == made) {
                             listedAt = i;
                             break;
                         }
                     }
                     if (made[0] && listedAt < column->entries.size()) {
-                        std::vector<size_t> picked = SelectedEntries(column, column->list);
-                        bool inPicked = std::find(picked.begin(), picked.end(), listedAt) != picked.end();
                         Wh_Log(L"Explorer's own rename box found for \"%s\", already listed: renamed in the column now (%d selected)", made,
                                (int)picked.size());
-                        if (inPicked && picked.size() > 1) {
+                        if (picked.size() > 1) {
                             BeginMultiRename(state, column, picked);
                         } else {
                             BeginRename(state, column, listedAt);
@@ -2259,11 +2260,8 @@ void OnTick() {
                         state->renameName = made;
                         state->renameColumn = column;
                         RequestLoad(state, column);
-                    } else {
-                        std::vector<size_t> picked = SelectedEntries(column, column->list);
-                        if (!picked.empty()) {
-                            BeginMultiRename(state, column, picked);
-                        }
+                    } else if (!picked.empty()) {
+                        BeginMultiRename(state, column, picked);
                     }
                 }
             }
@@ -2462,16 +2460,15 @@ void ShowPanel(WindowState* state) {
         scroller.Content(content);
 
         muxc::Grid root;
-        bool backdrop = g_backgroundMode >= 2;
+        int backgroundMode = g_backgroundMode;  // Once: a settings change between the reads would record a mode that was not applied.
+        bool backdrop = backgroundMode >= 2;
         if (backdrop) {
             root.Background(Brush(0, 0, 0, 0));
-            state->shownDark = dark;
-            state->shownMode = g_backgroundMode;
         } else {
             root.Background(PanelBackground(fileList, dark));
-            state->shownDark = dark;
-            state->shownMode = g_backgroundMode;
         }
+        state->shownDark = dark;
+        state->shownMode = backgroundMode;
         root.RequestedTheme(dark ? mux::ElementTheme::Dark
                                  : mux::ElementTheme::Light);
         root.Children().Append(scroller);
@@ -2551,7 +2548,7 @@ void ShowPanel(WindowState* state) {
             winrt::Microsoft::UI::WindowId{(uint64_t)state->topLevel});
         source.Content(root);
         if (backdrop) {
-            SetPanelBackdrop(source, g_backgroundMode);
+            SetPanelBackdrop(source, backgroundMode);
         }
 
         step = L"placing the panel";

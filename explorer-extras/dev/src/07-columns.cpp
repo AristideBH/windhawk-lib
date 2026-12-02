@@ -1,8 +1,7 @@
 void RestoreViewButtonIcon(WindowState* state);
 void HoverOn(WindowState* state);
 void HoverOff(WindowState* state);
-namespace {
-}
+
 // ---- Columns ----
 
 int ColumnIndexOfList(WindowState* state, muxc::ListView const& list) {
@@ -913,8 +912,28 @@ void FinishFill(WindowState* state, Column* column) {
         if (!listed) {
             Wh_Log(L"rename not started: \"%s\" is not among the %d items the column lists", wanted.c_str(), (int)column->entries.size());
         }
+        // Several entries can share a display name (extensions hidden): the new item is the one Explorer's own view has selected.
+        std::vector<Pidl> selectedInExplorer;
+        {
+            size_t same = 0;
+            for (auto const& entry : column->entries) {
+                same += entry.name == wanted;
+            }
+            if (same > 1) {
+                if (IShellBrowser* browser = BrowserOf(state->topLevel)) {
+                    selectedInExplorer = ExplorerSelection(browser);
+                }
+            }
+        }
         for (size_t i = 0; i < column->entries.size(); i++) {
-            if (column->entries[i].name == wanted && state->queue) {
+            bool chosen = column->entries[i].name == wanted;
+            if (chosen && !selectedInExplorer.empty()) {
+                chosen = false;
+                for (auto const& selected : selectedInExplorer) {
+                    chosen = chosen || ILIsEqual(column->entries[i].child.get(), selected.get());
+                }
+            }
+            if (chosen && state->queue) {
                 // After the column has been laid out.
                 state->queue.TryEnqueue([column, i]() {
                     WindowState* state = StateForThisThread(false);
