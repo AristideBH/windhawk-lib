@@ -89,6 +89,7 @@ void LoadSettings() {
     }
     g_columnNotice = SettingBool(L"columnNotice");
     g_sidebarKeyboard = SettingBool(L"sidebarKeyboard");
+    g_sidebarShortcut = SettingBool(L"sidebarShortcut");
     g_sidebarTagCounts = SettingBool(L"sidebarTagCounts");
     g_sidebarDriveSpace = SettingBool(L"sidebarDriveSpace");
     g_sidebarDriveEject = SettingBool(L"sidebarDriveEject");

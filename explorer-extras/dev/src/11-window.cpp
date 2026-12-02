@@ -134,8 +134,15 @@ void EntryTick() {
             if (state->menuItem) {
                 Wh_Log(L"Columns entry added at window creation, after %d ticks",
                     state->entryTries);
-            } else if (state->entryTries >= 40) {
-                Wh_Log(L"no View flyout found within 2 s of window creation, giving up");
+            } else if (state->entryTries == 40) {
+                // A busy window can take longer to build its command bar: look again, less often, for about 16 s more.
+                Wh_Log(L"no View flyout found within 2 s of window creation, still looking");
+                try {
+                    state->entryTimer.Interval(std::chrono::milliseconds(400));
+                } catch (...) {
+                }
+            } else if (state->entryTries >= 80) {
+                Wh_Log(L"no View flyout found within 18 s of window creation, giving up");
                 StopEntry(state);
             }
             return;

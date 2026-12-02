@@ -526,11 +526,14 @@ void BeginRename(WindowState* state, Column* column, size_t entryIndex) {
     }
     if (!known || entryIndex >= column->texts.size() ||
         !column->texts[entryIndex]) {
+        Wh_Log(L"rename not started: column %s, entry %d of %d, row %s", known ? L"known" : L"gone", (int)entryIndex,
+               (int)column->texts.size(), known && entryIndex < column->texts.size() && column->texts[entryIndex] ? L"built" : L"not built");
         return;
     }
     auto text = column->texts[entryIndex];
     auto grid = text.Parent().try_as<muxc::Grid>();
     if (!grid) {
+        Wh_Log(L"rename not started: the name has no row to put the box in");
         return;
     }
     const std::wstring name = column->entries[entryIndex].name;
@@ -791,8 +794,37 @@ void CloseContextMenu(WindowState* state) {
         DestroyMenu(context->hmenu);
     }
     if (context->menu) {
+        if (context->sited) {
+            IUnknown_SetSite(context->menu, nullptr);  // The site given by MenuGiveSite goes, so nothing holds the view.
+        }
         context->menu->Release();
     }
+}
+
+// A program's name for a command of the shell's menu, asked only for commands in the range the menu was given (an entry outside
+// it, such as some submenus, is not that handler's to answer: one failed on it). The buffer is wide: a handler that ignores its
+// size writes past a short one.
+std::wstring MenuVerbOf(IContextMenu* menu, UINT id, UINT idFirst) {
+    if (!menu || id < idFirst || id > 0x7FFF) {
+        return std::wstring();
+    }
+    wchar_t verb[260] = L"";
+    menu->GetCommandString(id - idFirst, GCS_VERBW, nullptr, (char*)verb, ARRAYSIZE(verb));
+    verb[ARRAYSIZE(verb) - 1] = 0;
+    return verb;
+}
+
+// Explorer gives a right-click menu its view as site before using it; some programs' menu handlers rely on it (they ask it for
+// the window, the browser). The mod's menus get the same: Explorer's own view, which stays alive behind the columns.
+bool MenuGiveSite(WindowState* state, IContextMenu* menu) {
+    IShellBrowser* browser = state ? BrowserOf(state->topLevel) : nullptr;
+    IShellView* view = nullptr;
+    bool sited = false;
+    if (browser && SUCCEEDED(browser->QueryActiveShellView(&view)) && view) {
+        sited = SUCCEEDED(IUnknown_SetSite(menu, view));
+        view->Release();
+    }
+    return sited;
 }
 
 std::wstring MenuText(HMENU menu, UINT position, MENUITEMINFOW* info) {
@@ -874,7 +906,7 @@ void RunContextCommand(UINT id) {
                                 column->entries[entry].child.get()));
                         }
                     }
-                    wchar_t verb[64] = L"";
+                    wchar_t verb[260] = L"";
                     menu->GetCommandString(
                         id - idFirst, GCS_VERBW, nullptr,
                         (char*)verb, ARRAYSIZE(verb));
@@ -908,15 +940,19 @@ void RunContextCommand(UINT id) {
                                   !_wcsicmp(verb, L"cut"));
                         return;
                     }
-                    if (!_wcsicmp(verb, L"rename") && state->queue &&
-                        entries.size() == 1) {
-                        size_t entry = entries[0];
-                        // After the flyout has closed and given focus back.
-                        state->queue.TryEnqueue([column, entry]() {
+                    if (!_wcsicmp(verb, L"rename") && state->queue && !entries.empty()) {
+                        // One item: its name is edited in the column. Several: the box opens on the first and what is typed
+                        // names them all. After the flyout has closed and given focus back.
+                        Wh_Log(L"rename chosen in the menu for %d item(s)", (int)entries.size());
+                        state->queue.TryEnqueue([column, entries]() {
                             WindowState* state = StateForThisThread(false);
                             if (state && state->on && !g_unloading) {
                                 try {
-                                    BeginRename(state, column, entry);
+                                    if (entries.size() == 1) {
+                                        BeginRename(state, column, entries[0]);
+                                    } else {
+                                        BeginMultiRename(state, column, entries);
+                                    }
                                 } catch (...) {
                                     LogHresult(L"BeginRename");
                                 }
@@ -1026,7 +1062,7 @@ void FillFlyoutItems(WindowState* state, HMENU menu,
             if (info.hSubMenu) {
                 continue;
             }
-            wchar_t verb[64] = L"";
+            wchar_t verb[260] = L"";
             if (state->context->menu) {
                 state->context->menu->GetCommandString(info.wID - state->context->idFirst,
                                                        GCS_VERBW, nullptr, (char*)verb,
@@ -2553,11 +2589,15 @@ void ShowItemFlyout(WindowState* state, Column* column, muxc::ListView const& li
             Wh_Log(L"context menu: no IContextMenu, hr=0x%08lX", hr);
             return;
         }
+        bool sited = MenuGiveSite(state, menu);
         HMENU hmenu = CreatePopupMenu();
         hr = menu->QueryContextMenu(hmenu, 0, 1, 0x7FFF,
                                     CMF_NORMAL | CMF_EXPLORE | CMF_CANRENAME);
         if (FAILED(hr)) {
             DestroyMenu(hmenu);
+            if (sited) {
+                IUnknown_SetSite(menu, nullptr);
+            }
             menu->Release();
             Wh_Log(L"context menu: QueryContextMenu hr=0x%08lX", hr);
             return;
@@ -2565,6 +2605,7 @@ void ShowItemFlyout(WindowState* state, Column* column, muxc::ListView const& li
 
         state->context = std::make_unique<ContextMenuState>();
         state->context->menu = menu;
+        state->context->sited = sited;
         state->context->hmenu = hmenu;
         state->context->owner = state->topLevel;
         state->context->column = column;
@@ -2587,12 +2628,11 @@ void ShowItemFlyout(WindowState* state, Column* column, muxc::ListView const& li
             row.text = text;
             row.sub = info.hSubMenu;
             row.enabled = !(info.fState & (MFS_DISABLED | MFS_GRAYED));
-            wchar_t verb[64] = L"";
-            menu->GetCommandString(info.wID - state->context->idFirst, GCS_VERBW, nullptr,
-                                   (char*)verb, ARRAYSIZE(verb));
-            row.verb = verb;
-            Wh_Log(L"menu entry %d: id=%u verb=\"%s\" text=\"%s\"%s", i, row.id, verb, text.c_str(),
-                row.sub ? L" (submenu)" : L"");
+            // Logged before its verb is asked: when a program's menu handler fails on that question (issues 4 and 7), the log
+            // names its entry.
+            Wh_Log(L"menu entry %d: id=%u text=\"%s\"%s", i, row.id, text.c_str(), row.sub ? L" (submenu)" : L"");
+            row.verb = MenuVerbOf(menu, info.wID, state->context->idFirst);
+            Wh_Log(L"menu entry %d: verb=\"%s\"", i, row.verb.c_str());
             rows.push_back(std::move(row));
         }
 

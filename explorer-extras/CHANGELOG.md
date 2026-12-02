@@ -2,6 +2,25 @@
 
 Versions are the `@version` of the mod. The newest is first. Dates are when the version was tested by the author.
 
+## 1.1.5 (2026-12-01)
+
+### Added
+- **Ctrl+B shows and hides the navigation pane** (and with it the sidebar), as View, Show, Navigation pane does. It is a setting (**Sidebar**, off by default) and needs the details pane on, which brings the navigation pane's entry along.
+- **Hidden items in Columns** (when Explorer shows them) have a faded icon, as in Explorer's own views.
+- **Right-click on the tag lists:** a tag in the list of tags opens its menu (as in the sidebar); a file in a tag's list also offers **Remove the tag**; the empty space opens a menu: Open in new tab, the tag's entries, Sort by and Refresh in a tag's list, and New tag, Sort by (name, number of files) and Refresh in the list of tags. Rename and New tag there type the name in the list itself.
+- **Back from a tag's list** opened from the list of tags (the arrow, Backspace, Alt+Left, Escape) goes back to the list of tags.
+
+### Fixed
+- **Columns not offered or restored in a This PC window:** on a recent Windows build the View menu of that window lists Explorer's Details and Preview pane entries right after the eight layouts, with no separator; the mod no longer took it for the View menu, so it added no Columns entry and restored nothing. Both orders are accepted. The search for the View menu also keeps trying for about 18 s instead of 2.
+- **Rename in Columns** from the toolbar's Rename button and from the right-click menu, for one item or several: the toolbar's waited for a reload that never came (it was meant for a new folder), and the menu's did nothing for several items.
+- **A crash on right-click in Columns** with some programs' menu entries installed (issues 4 and 7): the mod's right-click menus now get Explorer's view as their site, as Explorer's own do, ask an entry for its name only within the menu's range and with a wider buffer, and log each entry before asking it, so a crash that is left names its entry.
+- **The details pane's left edge:** the pane also covers Explorer's splitter beside it, whose opaque strip showed next to a translucent pane. A thin divider marks its edge, and dragging the edge still resizes the pane.
+- **The details pane's Tags section** does not show for items that cannot carry tags (This PC, a library, a phone), instead of a line saying so; it fades in when it comes back.
+- **The sidebar's icons** are sharp and whole: each is the icon's own frame for 16 px times the display scale, as Explorer's navigation pane draws it, instead of the columns' 20 px picture shrunk down. They are read again when the window moves to a screen of another scale.
+- **The list of tags** no longer leaves an empty band under its title (the row of the column titles, which it does not have).
+- **The tag lists' background** is the Columns panel's (**Panel background**), Acrylic and Mica included, instead of always the theme colour.
+- **The sidebar's row highlights:** the hover and the selected fills are the same shape, 4 px in from each side of the sidebar, instead of touching its edges; the icons and names do not move.
+
 ## 1.1.4 (2026-11-30)
 
 ### Added

@@ -158,6 +158,13 @@ bool CheckViewButton(WindowState* state, muxc::Button const& button) {
         return false;
     }
     auto items = menu.Items();
+    // The right-click menus' Columns entry (10h3) is put into every menu of that shape as it is built, this one too on some
+    // builds. The toolbar has its own entry, made below: that one goes, or the eight layouts would be counted as nine.
+    for (uint32_t i = items.Size(); i-- > 0;) {
+        if (auto radio = items.GetAt(i).try_as<muxc::RadioMenuFlyoutItem>(); radio && radio.Name() == L"WindhawkContextColumns") {
+            items.RemoveAt(i);
+        }
+    }
     uint32_t radios = 0;
     bool hasOurs = false;
     for (uint32_t i = 0; i < items.Size() && i < 9; i++) {
@@ -170,7 +177,22 @@ bool CheckViewButton(WindowState* state, muxc::Button const& button) {
             hasOurs = true;
         }
     }
-    if (items.Size() > 8 && (radios == 8 || (radios == 9 && hasOurs))) {
+    // Some windows (This PC, on a recent build) list Explorer's Details and Preview pane entries right after the eight layouts, with
+    // no separator between: the ninth item is then a radio too, of another group than the layouts'. The layouts are the first
+    // eight radio items of one group.
+    bool layouts = radios >= 8;
+    if (layouts) {
+        std::wstring group;
+        for (uint32_t i = 0; i < 8 && layouts; i++) {
+            auto radio = items.GetAt(i).try_as<muxc::RadioMenuFlyoutItem>();
+            std::wstring mine = std::wstring(radio.GroupName());
+            if (i == 0) {
+                group = mine;
+            }
+            layouts = mine == group;
+        }
+    }
+    if (items.Size() > 8 && layouts && (radios == 8 || hasOurs || radios >= 9)) {
         if (!hasOurs) {
             AddMenuEntry(state, items);
         }
@@ -180,6 +202,28 @@ bool CheckViewButton(WindowState* state, muxc::Button const& button) {
             state->viewButton = button;
         }
         return true;
+    }
+    {
+        // Why a menu of this size was not taken for the View menu (a few lines per thread, to see what the search finds).
+        static thread_local int said = 0;
+        if (items.Size() >= 8 && said < 6) {
+            said++;
+            std::wstring kinds;
+            for (uint32_t i = 0; i < items.Size() && i < 12; i++) {
+                auto base = items.GetAt(i);
+                kinds += base.try_as<muxc::RadioMenuFlyoutItem>() ? L'R' : base.try_as<muxc::ToggleMenuFlyoutItem>() ? L'T'
+                         : base.try_as<muxc::MenuFlyoutSubItem>() ? L'S' : base.try_as<muxc::MenuFlyoutSeparator>() ? L'-' : L'i';
+            }
+            Wh_Log(L"view menu search: a menu of %u items (%s), %u radio items first, not the View menu", items.Size(), kinds.c_str(), radios);
+            if (radios >= 9) {
+                for (uint32_t i = 0; i < items.Size() && i < 12; i++) {
+                    if (auto radio = items.GetAt(i).try_as<muxc::RadioMenuFlyoutItem>()) {
+                        Wh_Log(L"  [%u] \"%s\" name=\"%s\" group=\"%s\"", i, std::wstring(radio.Text()).c_str(), std::wstring(radio.Name()).c_str(),
+                               std::wstring(radio.GroupName()).c_str());
+                    }
+                }
+            }
+        }
     }
     return false;
 }

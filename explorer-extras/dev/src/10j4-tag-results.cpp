@@ -70,6 +70,8 @@ struct TagViewPanel {
     mux::Hosting::DesktopWindowXamlSource source{nullptr};
     winrt::Microsoft::UI::Content::DesktopChildSiteBridge bridge{nullptr};
     muxc::Grid root{nullptr};
+    int bgMode = -99;  // The background shown (the Columns panel's, 10c), and the theme it was set for.
+    bool bgDark = false;
     muxc::Grid iconHost{nullptr};
     muxc::TextBlock title{nullptr};
     muxc::TextBlock count{nullptr};
@@ -93,6 +95,10 @@ struct TagViewPanel {
         size_t count = 0;
     };
     std::vector<TagLine> tagLines;
+    bool tagsByCount = false;  // The list of tags in the order of their number of files, most first (else by name).
+    muxc::Grid editRow{nullptr};  // The name box of a tag being renamed or made, over the list of tags.
+    mud::DispatcherQueueTimer editTimer{nullptr};  // Opens that box once the menu has closed; held, or it would be dropped.
+    bool fromTagsList = false;  // This tag's list was opened from the list of tags: Back goes there.
     bool ready = false;      // The index has had its first walk.
     size_t progress = 0;     // Items it has seen, while it has not.
     TagResultSort sort = TagResultSort::Name;
@@ -411,6 +417,259 @@ void TagViewColumns(muxc::Grid const& grid, bool files, TagViewPanel* view) {
     }
 }
 
+void TagViewSortBy(WindowState* state, TagViewPanel* view, TagResultSort by);
+
+// Back (the arrow, Backspace, Alt+Left, Escape): a tag's list opened from the list of tags goes back to it; else the list closes.
+void TagViewBack(WindowState* state) {
+    TagViewPanel* view = state->tagView;
+    if (view && view->active && !view->tagsMode && view->fromTagsList) {
+        TagViewLater(state, [state]() { TagListShow(state); });  // Not from inside the arrow's own handler: the list is made again.
+        return;
+    }
+    TagViewLeave(state);
+}
+
+// A right-click menu of the list, under the pointer like the mod's other menus.
+void TagViewShowMenu(muxc::MenuFlyout const& menu, mux::UIElement const& anchor, winrt::Windows::Foundation::Point at) {
+    muxc::Primitives::FlyoutShowOptions options;
+    options.Position(at);
+    options.Placement(muxc::Primitives::FlyoutPlacementMode::BottomEdgeAlignedLeft);
+    menu.ShowAt(anchor, options);
+}
+
+// Takes the tag off the files, on a mod thread, then reads the list again.
+void TagViewRemoveTag(WindowState* state, std::vector<std::wstring> paths, TagDef def) {
+    if (paths.empty() || g_unloading) {
+        return;
+    }
+    auto shared = std::make_shared<std::vector<std::wstring>>(std::move(paths));
+    LabelTag tag{def.colour, def.name};
+    auto reload = [state]() {
+        if (state->tagView && !g_unloading) {
+            state->tagView->loading = false;
+            TagViewLoadNow(state);
+        }
+    };
+    auto queue = state->queue;
+    bool started = LabelsRunAsync([shared, tag]() { return LabelsApplyToSelection(*shared, tag, false); },
+                                  [queue, state, reload](LabelsApplyResult const&) {
+                                      if (queue) {
+                                          queue.TryEnqueue([reload]() { reload(); });
+                                      }
+                                  });
+    if (!started) {
+        LabelsApplyToSelection(*shared, tag, false);
+        reload();
+    }
+    Wh_Log(L"tag \"%s\" removed from %d file(s) from its list", def.name.c_str(), (int)shared->size());
+}
+
+// A name box in the list of tags, where a tag is renamed (over its row) or made (at the top, the rows moved down by one). Enter keeps
+// the name (a refused one stays, with the reason as tooltip), Escape drops it, leaving the box keeps a good name. Then the list is
+// read again.
+void TagViewStartEdit(WindowState* state, std::wstring const& renaming, std::function<std::wstring(std::wstring const&)> accept) {
+    TagViewPanel* view = state->tagView;
+    if (!view || !view->active || !view->tagsMode || view->editRow || g_unloading) {
+        return;
+    }
+    size_t at = 0;
+    int colour = 0;
+    bool found = renaming.empty();
+    for (size_t i = 0; i < view->tagLines.size() && !found; i++) {
+        if (TagNamesEqual(view->tagLines[i].name, renaming)) {
+            at = i;
+            colour = view->tagLines[i].colour;
+            found = true;
+        }
+    }
+    if (!found) {
+        return;
+    }
+    muxc::Grid row;
+    row.Height(kTagViewRow);
+    row.Width(view->scroller.ViewportWidth() > 0 ? view->scroller.ViewportWidth() : view->canvas.ActualWidth());
+    row.Padding(mux::Thickness{16, 0, 16, 0});  // The icon where the rows have theirs.
+    row.ColumnDefinitions().Append(muxc::ColumnDefinition());
+    row.ColumnDefinitions().GetAt(0).Width(mux::GridLength{0, mux::GridUnitType::Auto});
+    row.ColumnDefinitions().Append(muxc::ColumnDefinition());
+    auto icon = SidebarTagIcon(colour, LabelsDarkTheme());
+    icon.VerticalAlignment(mux::VerticalAlignment::Center);
+    icon.Margin(mux::Thickness{0, 0, 6, 0});
+    row.Children().Append(icon);
+    auto box = LoadXaml(std::wstring(L"<TextBox ") + kXamlNs + L" MaxLength='" + std::to_wstring(kLabelsMaxName) +
+                        L"' MinHeight='0' Height='28' Padding='6,0' VerticalContentAlignment='Center' "
+                        L"AutomationProperties.AutomationId='TagViewEdit'/>").as<muxc::TextBox>();
+    box.Text(renaming);
+    muxc::Grid::SetColumn(box, 1);
+    row.Children().Append(box);
+    if (renaming.empty()) {
+        view->scroller.ChangeView(nullptr, 0.0, nullptr, true);
+        view->canvas.Margin(mux::Thickness{0, kTagViewRow, 0, 0});  // Room at the top for the new tag's row.
+        muxc::Canvas::SetTop(row, -kTagViewRow);
+    } else {
+        muxc::Canvas::SetTop(row, at * kTagViewRow);
+        auto shown = view->realized.find(at);
+        if (shown != view->realized.end() && shown->second.cells) {
+            shown->second.cells.Opacity(0);
+        }
+    }
+    muxc::Canvas::SetZIndex(row, 10);
+    view->canvas.Children().Append(row);
+    view->editRow = row;
+    g_renaming = true;
+
+    auto finished = std::make_shared<bool>(false);
+    winrt::weak_ref<muxc::TextBox> weakBox = box;
+    auto finish = [state, finished, weakBox, accept](int mode) {  // 0 Enter, 1 the box lost the keyboard, 2 Escape.
+        if (*finished) {
+            return;
+        }
+        TagViewPanel* v = state->tagView;
+        auto box = weakBox.get();
+        if (!v || !box) {
+            return;
+        }
+        std::wstring name = LabelsTrim(std::wstring(box.Text()));
+        if (mode != 2 && !name.empty()) {
+            std::wstring wrong = accept(name);
+            if (!wrong.empty() && mode == 0) {
+                box.BorderBrush(mux::Application::Current().Resources().Lookup(winrt::box_value(L"SystemFillColorCriticalBrush")).as<mux::Media::Brush>());
+                muxc::ToolTipService::SetToolTip(box, winrt::box_value(winrt::hstring{wrong}));
+                return;
+            }
+        }
+        *finished = true;
+        g_renaming = false;
+        // Not from inside the box's own handler: the row is taken out and the rows are made again.
+        TagViewLater(state, [state]() {
+            TagViewPanel* v = state->tagView;
+            if (!v) {
+                return;
+            }
+            if (v->editRow) {
+                uint32_t index = 0;
+                if (v->canvas && v->canvas.Children().IndexOf(v->editRow, index)) {
+                    v->canvas.Children().RemoveAt(index);
+                }
+                v->editRow = nullptr;
+            }
+            if (v->canvas) {
+                v->canvas.Margin(mux::Thickness{0, 0, 0, 0});
+            }
+            if (state->sidebar) {
+                SidebarFillTags(state, state->sidebar);
+            }
+            v->loading = false;
+            TagViewLoadNow(state);
+        });
+    };
+    Keep(box, box.KeyDown(winrt::auto_revoke, [finish](Inspectable const&, mux::Input::KeyRoutedEventArgs const& args) {
+        if (args.Key() == winrt::Windows::System::VirtualKey::Enter) {
+            args.Handled(true);
+            finish(0);
+        } else if (args.Key() == winrt::Windows::System::VirtualKey::Escape) {
+            args.Handled(true);
+            finish(2);
+        }
+    }));
+    Keep(box, box.LostFocus(winrt::auto_revoke, [finish](Inspectable const&, mux::RoutedEventArgs const&) { finish(1); }));
+    box.Focus(mux::FocusState::Programmatic);
+    box.SelectAll();
+}
+
+// The same, once the menu that asked for it has closed and given the keyboard back (the box would lose it at once otherwise).
+void TagViewEditSoon(WindowState* state, std::wstring const& renaming, std::function<std::wstring(std::wstring const&)> accept) {
+    TagViewPanel* view = state->tagView;
+    if (!state->queue || !view) {
+        return;
+    }
+    if (view->editTimer) {
+        view->editTimer.Stop();
+    }
+    auto timer = state->queue.CreateTimer();
+    timer.Interval(std::chrono::milliseconds(200));
+    timer.IsRepeating(false);
+    Keep(timer, timer.Tick(winrt::auto_revoke, [state, renaming, accept](mud::DispatcherQueueTimer const&, Inspectable const&) {
+        if (state->tagView) {
+            state->tagView->editTimer = nullptr;
+        }
+        if (!g_unloading) {
+            TagViewStartEdit(state, renaming, accept);
+        }
+    }));
+    view->editTimer = timer;
+    timer.Start();
+}
+
+// Right-click on the list's empty space. A tag's list: open it in a new tab, the tag's own entries, Sort by, Refresh. The list of
+// tags: New tag, Sort by (name, number of files), Refresh.
+void TagViewEmptyMenu(WindowState* state, mux::UIElement const& anchor, winrt::Windows::Foundation::Point at) {
+    TagViewPanel* view = state->tagView;
+    if (!view || !view->active) {
+        return;
+    }
+    muxc::MenuFlyout menu;
+    auto items = menu.Items();
+    auto add = [&items](winrt::Windows::Foundation::Collections::IVector<muxc::MenuFlyoutItemBase> const& into, std::wstring const& text,
+                        bool checked, std::function<void()> action) {
+        muxc::MenuFlyoutItem item{nullptr};
+        if (checked) {
+            muxc::RadioMenuFlyoutItem radio;
+            radio.GroupName(L"ee-tagview-sort");
+            radio.IsChecked(true);
+            item = radio;
+        } else {
+            item = muxc::MenuFlyoutItem();
+        }
+        item.Text(text);
+        Keep(item, item.Click(winrt::auto_revoke, [action](Inspectable const&, mux::RoutedEventArgs const&) { action(); }));
+        into.Append(item);
+    };
+    muxc::MenuFlyoutSubItem sortBy;
+    sortBy.Text(Str(L"tagview.sortby"));
+    if (view->tagsMode) {
+        add(items, Str(L"sidebar.tags.new"), false, [state]() { TagViewEditSoon(state, std::wstring(), TagsNewAccept()); });
+        items.Append(muxc::MenuFlyoutSeparator());
+        add(sortBy.Items(), Str(L"tagview.name"), !view->tagsByCount, [state]() {
+            if (state->tagView) {
+                state->tagView->tagsByCount = false;
+                state->tagView->loading = false;
+                TagViewLoadNow(state);  // The index gives the tags by name.
+            }
+        });
+        add(sortBy.Items(), Str(L"tagview.sortcount"), view->tagsByCount, [state]() {
+            if (state->tagView) {
+                state->tagView->tagsByCount = true;
+                TagViewApply(state, state->tagView);
+            }
+        });
+    } else {
+        std::wstring name = view->tag;
+        add(items, Str(L"sidebar.newtab"), false, [state, name]() { TagsOpenInNewTab(state, name); });
+        items.Append(muxc::MenuFlyoutSeparator());
+        TagsMenuItemsFor(state, items, TagsDefOf(name), false);
+        items.Append(muxc::MenuFlyoutSeparator());
+        const wchar_t* ids[4] = {L"tagview.name", L"tagview.location", L"tagview.modified", L"tagview.size"};
+        TagResultSort sorts[4] = {TagResultSort::Name, TagResultSort::Location, TagResultSort::Modified, TagResultSort::Size};
+        for (int i = 0; i < 4; i++) {
+            TagResultSort by = sorts[i];
+            add(sortBy.Items(), Str(ids[i]), view->sort == by, [state, by]() {
+                if (state->tagView && state->tagView->sort != by) {
+                    TagViewSortBy(state, state->tagView, by);
+                }
+            });
+        }
+    }
+    items.Append(sortBy);
+    add(items, Str(L"tagview.refresh"), false, [state]() {
+        if (state->tagView) {
+            state->tagView->loading = false;
+            TagViewLoadNow(state);
+        }
+    });
+    TagViewShowMenu(menu, anchor, at);
+}
+
 void TagViewMakeRow(WindowState* state, TagViewPanel* view, size_t index) {
     muxc::Grid grid;
     grid.Height(kTagViewRow);
@@ -470,8 +729,25 @@ void TagViewMakeRow(WindowState* state, TagViewPanel* view, size_t index) {
 
     if (view->tagsMode) {
         cells.Children().Append(TagViewCell(TagViewFormat(Str(L"tagview.files"), view->tagLines[index].count), 1, true, true));
-        Keep(grid, grid.PointerPressed(winrt::auto_revoke, [state, index](Inspectable const&, mux::Input::PointerRoutedEventArgs const&) {
+        Keep(grid, grid.RightTapped(winrt::auto_revoke, [state, index](Inspectable const& sender, mux::Input::RightTappedRoutedEventArgs const& args) {
+            // The tag's own menu, as on its row in the sidebar: open, open in new tab, rename, colour, hide, delete.
             TagViewPanel* v = state->tagView;
+            auto anchor = sender.try_as<mux::UIElement>();
+            if (!v || index >= v->tagLines.size() || !anchor) {
+                return;
+            }
+            args.Handled(true);
+            muxc::MenuFlyout menu;
+            TagsMenuItemsFor(state, menu.Items(), TagsDefOf(v->tagLines[index].name), true, [state](std::wstring const& name) {
+                TagViewEditSoon(state, name, TagsRenameAccept(state, name));  // In the list, over the tag's row.
+            });
+            TagViewShowMenu(menu, anchor, args.GetPosition(anchor));
+        }));
+        Keep(grid, grid.PointerPressed(winrt::auto_revoke, [state, index](Inspectable const&, mux::Input::PointerRoutedEventArgs const& args) {
+            TagViewPanel* v = state->tagView;
+            if (v && v->root && args.GetCurrentPoint(v->root).Properties().IsRightButtonPressed()) {
+                return;  // The menu is the RightTapped handler's.
+            }
             if (v && index < v->tagLines.size()) {
                 // Not from inside this row's own handler: opening a tag makes the rows again, this one included.
                 std::wstring name = v->tagLines[index].name;
@@ -537,6 +813,20 @@ void TagViewMakeRow(WindowState* state, TagViewPanel* view, size_t index) {
             location.glyph = L"\uE838";
             location.action = [state, folder]() { TagViewLater(state, [state, folder]() { TagViewOpenFolder(state, folder); }); };
             set.extras.push_back(std::move(location));
+            {
+                // The tag of this list, off the selected files; the list is read again after.
+                std::vector<std::wstring> paths = TagViewSelectedPaths(v);
+                TagDef def = TagsDefOf(v->tag);
+                MenuItemSet::Extra untag;
+                untag.text = Str(L"tagview.removetag");
+                size_t mark = untag.text.find(L"%1");
+                if (mark != std::wstring::npos) {
+                    untag.text.replace(mark, 2, def.name);
+                }
+                untag.glyph = L"";
+                untag.action = [state, paths, def]() { TagViewRemoveTag(state, paths, def); };
+                set.extras.push_back(std::move(untag));
+            }
             set.after = [state]() {
                 // A delete, a move: the list is read again.
                 TagViewLater(state, [state]() {
@@ -631,8 +921,15 @@ void TagViewRealize(WindowState* state, TagViewPanel* view) {
 
 // The list as the data says: the rows are made again, the title, the count and the message are set.
 void TagViewApply(WindowState* state, TagViewPanel* view) {
+    if (view->tagsMode && view->tagsByCount) {
+        std::stable_sort(view->tagLines.begin(), view->tagLines.end(),
+                         [](TagViewPanel::TagLine const& a, TagViewPanel::TagLine const& b) { return a.count > b.count; });
+    }
     view->canvas.Children().Clear();
     view->realized.clear();
+    if (view->editRow) {
+        view->canvas.Children().Append(view->editRow);  // A name being typed stays.
+    }
     size_t count = TagViewCount(view);
     view->canvas.Height(count * kTagViewRow);
     std::set<size_t> kept;
@@ -643,6 +940,10 @@ void TagViewApply(WindowState* state, TagViewPanel* view) {
     }
     view->selected = kept;
     view->columnHeader.Visibility(view->tagsMode ? mux::Visibility::Collapsed : mux::Visibility::Visible);
+    if (view->root && view->root.RowDefinitions().Size() > 1) {
+        // The list of tags has no column titles: their row takes no room, so the list starts under the title.
+        view->root.RowDefinitions().GetAt(1).Height(mux::GridLength{view->tagsMode ? 0.0 : 32.0, mux::GridUnitType::Pixel});
+    }
     view->count.Text(view->ready || view->tagsMode ? TagViewFormat(Str(L"tagview.count"), count) : std::wstring());
     std::wstring message;
     bool spin = false;
@@ -777,7 +1078,7 @@ void TagViewKey(WindowState* state, TagViewPanel* view, mux::Input::KeyRoutedEve
     size_t count = TagViewCount(view);
     if (key == VirtualKey::Back || key == VirtualKey::Escape || (alt && key == VirtualKey::Left)) {
         args.Handled(true);
-        TagViewLeave(state);
+        TagViewBack(state);
         return;
     }
     if (view->tagsMode || count == 0) {
@@ -1023,10 +1324,18 @@ void TagViewBuild(WindowState* state, TagViewPanel* view) {
     view->scroller = scroller;
     view->canvas = canvas;
     view->message = message;
-    Keep(back, back.Click(winrt::auto_revoke, [state](Inspectable const&, mux::RoutedEventArgs const&) { TagViewLeave(state); }));
+    Keep(back, back.Click(winrt::auto_revoke, [state](Inspectable const&, mux::RoutedEventArgs const&) { TagViewBack(state); }));
     Keep(scroller, scroller.ViewChanged(winrt::auto_revoke, [state](Inspectable const&, muxc::ScrollViewerViewChangedEventArgs const&) {
         if (state->tagView && state->tagView->active) {
             TagViewRealize(state, state->tagView);
+        }
+    }));
+    Keep(root, root.RightTapped(winrt::auto_revoke, [state](Inspectable const& sender, mux::Input::RightTappedRoutedEventArgs const& args) {
+        // A row takes its own right-click; this is the list's empty space (the root has a background, the list's area has not).
+        auto anchor = sender.try_as<mux::UIElement>();
+        if (anchor && state->tagView && state->tagView->active) {
+            args.Handled(true);
+            TagViewEmptyMenu(state, anchor, args.GetPosition(anchor));
         }
     }));
     Keep(scroller, scroller.SizeChanged(winrt::auto_revoke, [state](Inspectable const&, mux::SizeChangedEventArgs const&) {
@@ -1045,6 +1354,8 @@ void TagViewBuild(WindowState* state, TagViewPanel* view) {
     source.Content(root);
     view->source = source;
     view->bridge = source.SiteBridge();
+    // The list stands where the columns would: it takes their background (Explorer's, the theme's, Acrylic or Mica).
+    IslandBackgroundTick(source, root, g_backgroundMode.load(), state->topLevel, &view->bgMode, &view->bgDark);
 }
 
 bool TagViewViewRect(WindowState* state, RECT* rect) {
@@ -1083,6 +1394,8 @@ void TagViewOpen(WindowState* state, bool tagsMode, std::wstring const& tag) {
             Pidl folder = browser ? CurrentFolder(browser) : Pidl();
             view->folderAtOpen = folder ? LocationPidl(ILClone(folder.get())) : nullptr;
         }
+        // A tag opened from the list of tags (on show in this tab) remembers it, for Back.
+        view->fromTagsList = !tagsMode && view->active && view->tagsMode;
         view->tagsMode = tagsMode;
         view->tag = tag;
         view->colour = 0;
@@ -1230,6 +1543,9 @@ void TagViewTick(WindowState* state) {
         return;
     }
     view->ticks++;
+    if (view->ticks % 20 == 0) {
+        IslandBackgroundTick(view->source, view->root, g_backgroundMode.load(), state->topLevel, &view->bgMode, &view->bgDark);
+    }
     // The list belongs to one tab: it goes out of sight while another tab shows, and the sidebar follows that tab's folder.
     if (view->tab && !IsWindow(view->tab)) {
         TagViewLeave(state);

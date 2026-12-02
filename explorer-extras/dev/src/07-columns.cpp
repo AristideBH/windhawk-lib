@@ -527,6 +527,9 @@ void BuildRowContent(Column* column, size_t entryIndex, muxc::ListViewItem const
     icon.VerticalAlignment(mux::VerticalAlignment::Center);
     muxc::Grid iconHost;
     iconHost.Children().Append(icon);
+    if (entry.ghosted) {
+        iconHost.Opacity(0.5);  // A hidden item, as Explorer draws it: the icon faded, the name as usual.
+    }
     muxc::Grid::SetColumn(iconHost, 0);
     grid.Children().Append(iconHost);
     column->iconHosts[entryIndex] = iconHost;  // The worker swaps in the real icon later.
@@ -904,6 +907,13 @@ void FinishFill(WindowState* state, Column* column) {
         std::wstring wanted = state->renameName;
         state->renameName.clear();
         state->renameColumn = nullptr;
+        bool listed = false;
+        for (auto const& entry : column->entries) {
+            listed = listed || entry.name == wanted;
+        }
+        if (!listed) {
+            Wh_Log(L"rename not started: \"%s\" is not among the %d items the column lists", wanted.c_str(), (int)column->entries.size());
+        }
         for (size_t i = 0; i < column->entries.size(); i++) {
             if (column->entries[i].name == wanted && state->queue) {
                 // After the column has been laid out.

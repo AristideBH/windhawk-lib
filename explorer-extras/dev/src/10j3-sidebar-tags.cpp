@@ -343,10 +343,45 @@ void TagsStartEdit(WindowState* state, std::wstring const& initial, int colour, 
     box.SelectAll();
 }
 
+// What a typed name does: renames the tag (its files are rewritten on a job), or adds a new one. Each returns what is wrong with the
+// name, or nothing. The name box is the sidebar's (TagsStartEdit) or the list of tags' (10j4).
+std::function<std::wstring(std::wstring const&)> TagsRenameAccept(WindowState* state, std::wstring const& oldName) {
+    return [state, oldName](std::wstring const& name) {
+        std::wstring wrong = TagsProblemOf(name, oldName);
+        if (!wrong.empty()) {
+            return wrong;
+        }
+        if (name == oldName) {
+            return std::wstring();
+        }
+        if (!TagListRename(oldName, name)) {
+            return std::wstring(Str(L"sidebar.tags.invalid"));
+        }
+        TagRewrite job;
+        job.oldName = oldName;
+        job.newName = name;
+        TagsStartJob(state, job, false);
+        return std::wstring();
+    };
+}
+
+std::function<std::wstring(std::wstring const&)> TagsNewAccept() {
+    return [](std::wstring const& name) {
+        std::wstring wrong = TagsProblemOf(name, std::wstring());
+        if (wrong.empty()) {
+            TagListAdd(name, 0);
+            TagListTouch(name);
+        }
+        return wrong;
+    };
+}
+
 // ---- The menu of a tag ----
 
+// `rename`, when given, is what Rename does (the list of tags edits the name in place); else the sidebar's name box.
 template <typename Items>
-void TagsMenuItemsFor(WindowState* state, Items items, TagDef const& tag, bool withOpen = false) {
+void TagsMenuItemsFor(WindowState* state, Items items, TagDef const& tag, bool withOpen = false,
+                      std::function<void(std::wstring const&)> rename = nullptr) {
     std::wstring name = tag.name;
     if (withOpen) {
         // The row's own menu starts with where it leads: Open, Open in new tab, then a line.
@@ -364,10 +399,16 @@ void TagsMenuItemsFor(WindowState* state, Items items, TagDef const& tag, bool w
         items.Append(newTab);
         items.Append(muxc::MenuFlyoutSeparator());
     }
-    muxc::MenuFlyoutItem rename;
-    rename.Text(Str(L"sidebar.tags.rename"));
-    Keep(rename, rename.Click(winrt::auto_revoke, [state, name](Inspectable const&, mux::RoutedEventArgs const&) { TagsRename(state, name); }));
-    items.Append(rename);
+    muxc::MenuFlyoutItem renameItem;
+    renameItem.Text(Str(L"sidebar.tags.rename"));
+    Keep(renameItem, renameItem.Click(winrt::auto_revoke, [state, name, rename](Inspectable const&, mux::RoutedEventArgs const&) {
+        if (rename) {
+            rename(name);
+        } else {
+            TagsRename(state, name);
+        }
+    }));
+    items.Append(renameItem);
 
     muxc::MenuFlyoutSubItem colours;
     colours.Text(Str(L"sidebar.tags.colour"));
@@ -486,23 +527,7 @@ void TagsRename(WindowState* state, std::wstring const& oldName) {
     if (!panel) {
         return;
     }
-    TagsStartEdit(state, oldName, TagsDefOf(oldName).colour, oldName, [state, oldName](std::wstring const& name) {
-        std::wstring wrong = TagsProblemOf(name, oldName);
-        if (!wrong.empty()) {
-            return wrong;
-        }
-        if (name == oldName) {
-            return std::wstring();
-        }
-        if (!TagListRename(oldName, name)) {
-            return std::wstring(Str(L"sidebar.tags.invalid"));
-        }
-        TagRewrite job;
-        job.oldName = oldName;
-        job.newName = name;
-        TagsStartJob(state, job, false);
-        return std::wstring();
-    });
+    TagsStartEdit(state, oldName, TagsDefOf(oldName).colour, oldName, TagsRenameAccept(state, oldName));
 }
 
 void TagsRecolour(WindowState* state, std::wstring const& name, int colour) {
@@ -725,7 +750,7 @@ void SidebarFillTags(WindowState* state, SidebarPanel* panel) {
     }
     // "View all": the list of every tag, with how many files each has. Not shown when the rows already are every tag.
     if (TagListSnapshot().size() > shown.size()) {
-        auto all = SidebarNewButton(L"SidebarRow.tags.viewall", 28, L"0");
+        auto all = SidebarNewButton(L"SidebarRow.tags.viewall", 28, L"4,0,4,0");
         auto allText = MakeText(Str(L"sidebar.tags.viewall"), 12, false, true);
         allText.Margin(mux::Thickness{41, 0, 11, 0});
         allText.VerticalAlignment(mux::VerticalAlignment::Center);

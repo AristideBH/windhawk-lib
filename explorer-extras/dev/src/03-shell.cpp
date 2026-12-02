@@ -23,9 +23,10 @@ HWND SidebarWindow();                       // 10j: the window of the sidebar on
 using TranslateAcceleratorW_t = int(WINAPI*)(HWND, HACCEL, LPMSG);
 TranslateAcceleratorW_t TranslateAcceleratorW_Original;
 bool ColumnsShortcut(LPMSG msg);  // 10h3: Ctrl+Shift+9.
+bool NavPaneShortcut(LPMSG msg);   // 10h3: Ctrl+B.
 
 int WINAPI TranslateAcceleratorW_Hook(HWND hwnd, HACCEL accel, LPMSG msg) {
-    if (!g_renaming && ColumnsShortcut(msg)) {
+    if (!g_renaming && (ColumnsShortcut(msg) || NavPaneShortcut(msg))) {
         return 1;
     }
     if (PaneHandleAltP(hwnd, msg)) {
@@ -927,8 +928,9 @@ void LoadFolder(PCIDLIST_ABSOLUTE folderPidl, const SortSpec& spec,
             entry.name = DisplayName(folder, child);
             // One call for what the row needs to know: each one is a round trip to a
             // phone's driver, and a camera folder holds thousands of items.
-            SFGAOF attributes = SFGAO_FOLDER | SFGAO_STREAM | SFGAO_FILESYSTEM | SFGAO_LINK;
+            SFGAOF attributes = SFGAO_FOLDER | SFGAO_STREAM | SFGAO_FILESYSTEM | SFGAO_LINK | SFGAO_GHOSTED;
             bool known = SUCCEEDED(folder->GetAttributesOf(1, (PCUITEMID_CHILD_ARRAY)&child, &attributes));
+            entry.ghosted = known && (attributes & SFGAO_GHOSTED);
             entry.folder = known && (attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM);
             if (!entry.folder && IsBrowsableArchive(folder, child, entry.name)) {
                 entry.folder = true;

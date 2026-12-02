@@ -2242,7 +2242,27 @@ void OnTick() {
                 if (state->active >= 0 && state->active < (int)state->columns.size() &&
                     !state->rename) {
                     Column* column = state->columns[state->active].get();
-                    if (made[0]) {
+                    // The name in the box is an item the column already lists when it is the selected one that is renamed
+                    // (the Rename button): it is renamed in the column at once, with the others that are selected. A name
+                    // not listed yet is a new item: the column reads its folder again, then renames it.
+                    size_t listedAt = column->entries.size();
+                    for (size_t i = 0; i < column->entries.size(); i++) {
+                        if (column->entries[i].name == made) {
+                            listedAt = i;
+                            break;
+                        }
+                    }
+                    if (made[0] && listedAt < column->entries.size()) {
+                        std::vector<size_t> picked = SelectedEntries(column, column->list);
+                        bool inPicked = std::find(picked.begin(), picked.end(), listedAt) != picked.end();
+                        Wh_Log(L"Explorer's own rename box found for \"%s\", already listed: renamed in the column now (%d selected)", made,
+                               (int)picked.size());
+                        if (inPicked && picked.size() > 1) {
+                            BeginMultiRename(state, column, picked);
+                        } else {
+                            BeginRename(state, column, listedAt);
+                        }
+                    } else if (made[0]) {
                         Wh_Log(L"Explorer's own rename box found, \"%s\" is renamed in the column once it is listed", made);
                         state->renameName = made;
                         state->renameColumn = column;

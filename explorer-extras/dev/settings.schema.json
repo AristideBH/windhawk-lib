@@ -468,6 +468,15 @@
       "needs": "now"
     },
     {
+      "id": "sidebarShortcut",
+      "group": "sidebar",
+      "type": "bool",
+      "default": false,
+      "name": "Ctrl+B shows and hides the navigation pane",
+      "description": "Ctrl+B in a File Explorer window shows or hides the navigation pane, and with it the sidebar, as View, Show, Navigation pane does.",
+      "needs": "now"
+    },
+    {
       "id": "sidebarBackground",
       "group": "sidebar",
       "type": "enum",
@@ -660,6 +669,10 @@
     "tagview.notags": "No tags yet",
     "tagview.indexing": "Indexing, %u items so far…",
     "tagview.openlocation": "Open file location",
+    "tagview.sortby": "Sort by",
+    "tagview.sortcount": "Number of files",
+    "tagview.refresh": "Refresh",
+    "tagview.removetag": "Remove the tag %1",
     "sidebar.drop.pin": "Pin to %1",
     "sidebar.drop.tag": "Tag as %1",
     "sidebar.tags.ok": "OK",
@@ -752,6 +765,10 @@
       "tagview.notags": "Aucune étiquette",
       "tagview.indexing": "Indexation… %u éléments parcourus",
       "tagview.openlocation": "Ouvrir l’emplacement du fichier",
+      "tagview.sortby": "Trier par",
+      "tagview.sortcount": "Nombre de fichiers",
+      "tagview.refresh": "Actualiser",
+      "tagview.removetag": "Retirer l’étiquette %1",
       "sidebar.drop.pin": "Épingler à %1",
       "sidebar.drop.tag": "Étiqueter avec %1",
       "sidebar.tags.ok": "OK",

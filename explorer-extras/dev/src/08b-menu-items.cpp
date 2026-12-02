@@ -52,16 +52,21 @@ void ShowItemFlyoutFor(WindowState* state, MenuItemSet set) {
             Wh_Log(L"item menu: no IContextMenu, hr=0x%08lX", hr);
             return;
         }
+        bool sited = MenuGiveSite(state, menu);
         HMENU hmenu = CreatePopupMenu();
         hr = menu->QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL | CMF_EXPLORE);
         if (FAILED(hr)) {
             DestroyMenu(hmenu);
+            if (sited) {
+                IUnknown_SetSite(menu, nullptr);
+            }
             menu->Release();
             Wh_Log(L"item menu: QueryContextMenu hr=0x%08lX", hr);
             return;
         }
         state->context = std::make_unique<ContextMenuState>();
         state->context->menu = menu;
+        state->context->sited = sited;
         state->context->hmenu = hmenu;
         state->context->owner = state->topLevel;
         state->context->generic = true;
@@ -85,10 +90,9 @@ void ShowItemFlyoutFor(WindowState* state, MenuItemSet set) {
             row.text = text;
             row.sub = info.hSubMenu;
             row.enabled = !(info.fState & (MFS_DISABLED | MFS_GRAYED));
-            wchar_t verb[64] = L"";
-            menu->GetCommandString(info.wID - state->context->idFirst, GCS_VERBW, nullptr, (char*)verb, ARRAYSIZE(verb));
-            row.verb = verb;
-            LogVerbose(L"item menu entry %d: id=%u verb=\"%s\" text=\"%s\"%s", i, row.id, verb, text.c_str(), row.sub ? L" (submenu)" : L"");
+            Wh_Log(L"item menu entry %d: id=%u text=\"%s\"%s", i, row.id, text.c_str(), row.sub ? L" (submenu)" : L"");
+            row.verb = MenuVerbOf(menu, info.wID, state->context->idFirst);
+            LogVerbose(L"item menu entry %d: verb=\"%s\"", i, row.verb.c_str());
             rows.push_back(std::move(row));
         }
 

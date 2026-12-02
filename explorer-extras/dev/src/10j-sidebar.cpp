@@ -50,6 +50,8 @@ struct SidebarPanel {
     int passWidth = 0;        // The strip at its right edge over Explorer's own splitter (pixels).
     LONG splitX = 0;          // Where that splitter starts, in screen pixels.
     bool uncovered = false;   // A drag on the splitter: the island leaves it free while it lasts, so Explorer resizes.
+    LONG coverLogged = -1;    // The left cover's width last written to the log.
+    double iconScale = 0;     // The scale the icons were read at: another one (the window moved screens) reads them again.
     muxc::Border grip{nullptr};  // The strip over Explorer's splitter, with the resize cursor.
     bool shown = false;
     bool built = false;
@@ -297,6 +299,75 @@ muxc::Grid SidebarTagIcon(int colour, bool dark) {
     return grid;
 }
 
+// An item's icon as Explorer's own navigation pane draws it: the icon file's frame made for `side` pixels (IExtractIcon), drawn at
+// that size. Asking the shell for a picture of that size instead gave a resized one, blurry and with clipped edges. The pixels
+// come out premultiplied, as XAML wants them. False when the item has no such icon (the caller asks the shell for a picture).
+bool SidebarIconBits(PCIDLIST_ABSOLUTE pidl, int side, IconBits* out) {
+    IShellFolder* parent = nullptr;
+    PCUITEMID_CHILD child = nullptr;
+    if (FAILED(SHBindToParent(pidl, IID_PPV_ARGS(&parent), &child)) || !parent) {
+        return false;
+    }
+    IExtractIconW* extract = nullptr;
+    parent->GetUIObjectOf(nullptr, 1, &child, IID_IExtractIconW, nullptr, (void**)&extract);
+    parent->Release();
+    if (!extract) {
+        return false;
+    }
+    wchar_t location[MAX_PATH] = L"";
+    int index = 0;
+    UINT flags = 0;
+    HICON icon = nullptr, small = nullptr;
+    if (SUCCEEDED(extract->GetIconLocation(GIL_FORSHELL, location, MAX_PATH, &index, &flags))) {
+        HRESULT hr = extract->Extract(location, index, &icon, &small, MAKELONG(side, side));
+        if (hr == S_FALSE && !(flags & GIL_NOTFILENAME)) {
+            SHDefExtractIconW(location, index, 0, &icon, &small, MAKELONG(side, side));
+        }
+    }
+    extract->Release();
+    if (small) {
+        DestroyIcon(small);
+    }
+    if (!icon) {
+        return false;
+    }
+    BITMAPINFO info = {};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = side;
+    info.bmiHeader.biHeight = -side;  // Top-down.
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* pixels = nullptr;
+    HDC dc = CreateCompatibleDC(nullptr);
+    HBITMAP dib = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    bool ok = false;
+    if (dib && pixels) {
+        HGDIOBJ old = SelectObject(dc, dib);
+        memset(pixels, 0, (size_t)side * side * 4);
+        // Drawn over transparent black: an icon with an alpha channel comes out premultiplied, with its alpha.
+        ok = DrawIconEx(dc, 0, 0, icon, side, side, 0, nullptr, DI_NORMAL) != FALSE;
+        GdiFlush();
+        SelectObject(dc, old);
+        if (ok) {
+            out->width = side;
+            out->height = side;
+            out->bgra.assign((uint8_t*)pixels, (uint8_t*)pixels + (size_t)side * side * 4);
+            bool anyAlpha = false;
+            for (size_t i = 3; i < out->bgra.size() && !anyAlpha; i += 4) {
+                anyAlpha = out->bgra[i] != 0;
+            }
+            if (!anyAlpha) {
+                ok = false;  // An old icon without alpha: its mask is not in these pixels; the shell's picture is used.
+            }
+        }
+        DeleteObject(dib);
+    }
+    DeleteDC(dc);
+    DestroyIcon(icon);
+    return ok;
+}
+
 // Reads an item's icon on a thread of the mod and hands it to the UI thread as a bitmap, which `done` puts where it goes.
 // `done` runs on the window's thread, and not at all when the window or the mod is gone.
 void SidebarLoadIcon(WindowState* state, PCIDLIST_ABSOLUTE pidl, std::function<void(mux::Media::ImageSource const&)> done) {
@@ -304,14 +375,32 @@ void SidebarLoadIcon(WindowState* state, PCIDLIST_ABSOLUTE pidl, std::function<v
         return;
     }
     Pidl copy(ILCloneFull(pidl));
-    LONG side = IconSideOf(state);
+    // The sidebar's icons are 16 px, not the columns' 20: asked at 16 px times the scale (20, 24, 32: sizes Windows draws its
+    // icons at), so they are shown pixel for pixel instead of shrunk from a bigger one.
+    // The scale the sidebar's own island draws at (the window's DPI can read 96 while the island draws at 150 %, and the columns'
+    // island is not there when Columns is off).
+    double scale = 0;
+    try {
+        if (state->sidebar && state->sidebar->host && state->sidebar->host.XamlRoot()) {
+            scale = state->sidebar->host.XamlRoot().RasterizationScale();
+        } else if (state->xamlRoot) {
+            scale = state->xamlRoot.RasterizationScale();
+        }
+    } catch (...) {
+    }
+    if (scale <= 0) {
+        UINT dpi = state->topLevel ? GetDpiForWindow(state->topLevel) : 96;
+        scale = (dpi ? dpi : 96) / 96.0;
+    }
+    LONG side = (LONG)std::lround(16.0 * scale);
+    LogVerbose(L"sidebar: icons read at %ld px (scale %.2f)", side, scale);
     mud::DispatcherQueue queue = state->queue;
     StartModThread([copy = std::move(copy), side, queue, done = std::move(done)]() mutable {
         HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         auto bits = std::make_shared<IconBits>();
-        bool ok = false;
+        bool ok = SidebarIconBits(copy.get(), side ? side : 16, bits.get());
         IShellItem* item = nullptr;
-        if (SUCCEEDED(SHCreateItemFromIDList(copy.get(), IID_PPV_ARGS(&item))) && item) {
+        if (!ok && SUCCEEDED(SHCreateItemFromIDList(copy.get(), IID_PPV_ARGS(&item))) && item) {
             IShellItemImageFactory* factory = nullptr;
             if (SUCCEEDED(item->QueryInterface(IID_PPV_ARGS(&factory))) && factory) {
                 ok = GetItemBits(factory, side ? side : 16, SIIGBF_ICONONLY, bits.get(), true);
@@ -356,11 +445,13 @@ struct SidebarRow {
 SidebarRow SidebarMakeRow(std::wstring const& key, std::wstring const& text, bool selected, double indent = 0) {
     SidebarRow row;
     std::wstring id = L"SidebarRow." + key;
-    row.button = SidebarNewButton(id.c_str(), 32, L"0");
+    // The hover fill (the template's, inset by the padding) and the selected fill are the same shape, 4 px in from each side;
+    // the icon and the text do not move.
+    row.button = SidebarNewButton(id.c_str(), 32, L"4,0,4,0");
     muxc::Grid content;
     row.selected = SidebarThemedBorder(L"SubtleFillColorSecondaryBrush");
-    row.selected.Margin(mux::Thickness{0, 0, 0, 0});
-    row.selected.CornerRadius(mux::CornerRadius{3, 3, 3, 3});
+    row.selected.Margin(mux::Thickness{4, 0, 4, 0});
+    row.selected.CornerRadius(mux::CornerRadius{4, 4, 4, 4});
     row.selected.Visibility(selected ? mux::Visibility::Visible : mux::Visibility::Collapsed);
     content.Height(32);  // The presenter centres its content: without a height the backing is as thin as its margins.
     content.Children().Append(row.selected);
@@ -872,7 +963,11 @@ bool SidebarPaneRect(WindowState* state, SidebarPanel* panel, RECT* rect) {
     RECT tab;
     HWND tabWindow = FindVisibleChild(state->topLevel, L"ShellTabWindowClass");
     if (tabWindow && GetWindowRect(tabWindow, &tab) && tab.left < rect->left && rect->left - tab.left <= 24) {
-        Wh_Log(L"sidebar: covering %ld px left of the navigation pane", rect->left - tab.left);
+        // Said once for a width, not on every tick (it ran sixteen times a second and slowed the window).
+        if (panel->coverLogged != rect->left - tab.left) {
+            panel->coverLogged = rect->left - tab.left;
+            Wh_Log(L"sidebar: covering %ld px left of the navigation pane", rect->left - tab.left);
+        }
         rect->left = tab.left;
     }
     MapWindowPoints(nullptr, state->topLevel, (POINT*)rect, 2);
@@ -1007,6 +1102,23 @@ void SidebarTick() {
                 panel->shown = false;
             }
             return;
+        }
+        if (panel->built && panel->ticks % 10 == 0 && panel->host && panel->host.XamlRoot()) {
+            double scale = panel->host.XamlRoot().RasterizationScale();
+            if (panel->iconScale <= 0) {
+                panel->iconScale = scale;
+            } else if (std::fabs(scale - panel->iconScale) > 0.01 && state->queue) {
+                // The window went to a screen of another scale: the sidebar is made again, its icons read at the new size.
+                Wh_Log(L"sidebar: scale %.2f -> %.2f, made again", panel->iconScale, scale);
+                panel->iconScale = scale;
+                state->queue.TryEnqueue([state]() {
+                    if (!g_unloading && StateForThisThread(false) == state && state->sidebar) {
+                        ReleaseSidebar(state);
+                        StartSidebar(state);
+                    }
+                });
+                return;
+            }
         }
         if (panel->built && panel->ticks % 20 == 0) {
             IslandBackgroundTick(panel->source, panel->background, IslandBackgroundMode(g_sidebarBackground), state->topLevel,

@@ -299,6 +299,7 @@ struct ContextMenuState {
     // like the toolbar's, and one of Explorer's eight layouts leaves Columns.
     bool background = false;
     std::set<UINT> layoutIds;
+    bool sited = false;  // The mod gave `menu` a site (MenuGiveSite), taken back when the menu closes.
     muxc::Primitives::FlyoutBase flyout{nullptr};
     winrt::event_token closedToken{};
     std::vector<std::pair<muxc::MenuFlyoutItem, winrt::event_token>> hooks;

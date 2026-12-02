@@ -97,6 +97,7 @@ This file is generated from `settings.schema.json` by `docs/make-settings-doc.py
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Replace the navigation pane | off | Covers Explorer’s navigation pane with a sidebar of Favorites, Locations and Tags. Off leaves the navigation pane as it is. |
+| Ctrl+B shows and hides the navigation pane | off | Ctrl+B in a File Explorer window shows or hides the navigation pane, and with it the sidebar, as View, Show, Navigation pane does. |
 | Sidebar background | Same as the Columns panel | Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer. |
 | Highlight section headers on hover | off | Gives the Favorites, Locations and Tags headers a background while the pointer is over them. The chevron and the … button have their own. |
 | Let the Drives and devices group collapse | off | Adds a chevron to the group so it can be closed. Off keeps it always open, and a click on its row opens This PC. |

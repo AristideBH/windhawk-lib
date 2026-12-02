@@ -60,6 +60,26 @@ bool ColumnsShortcut(LPMSG msg) {
     return true;
 }
 
+// Ctrl+B (setting sidebarShortcut) shows or hides the navigation pane, and with it the sidebar over it: Explorer's own View, Show,
+// Navigation pane entry is used, as a person would (the pane's tick does it a moment later, as for a click on the menu's entry).
+bool NavPaneShortcut(LPMSG msg) {
+    if (!msg || msg->message != WM_KEYDOWN || msg->wParam != 'B' || !g_sidebarShortcut || g_unloading) {
+        return false;
+    }
+    if (GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_SHIFT) < 0 || GetKeyState(VK_MENU) < 0) {
+        return false;
+    }
+    WindowState* state = StateForThisThread(false);
+    DetailsPane* pane = state ? state->details : nullptr;
+    if (!pane || !pane->navOriginal) {
+        Wh_Log(L"Ctrl+B: Explorer's navigation pane entry is not known yet (it needs the details pane on)");
+        return false;
+    }
+    Wh_Log(L"Ctrl+B: the navigation pane is toggled");
+    pane->navInvokeAt = GetTickCount64();
+    return true;
+}
+
 // The shortcut hint of the Columns entry, in the words of the entry before it ("Ctrl+Maj+8" gives "Ctrl+Maj+9").
 winrt::hstring ColumnsShortcutHint(mux::Controls::MenuFlyoutItemBase const& before) {
     std::wstring hint = LayoutShortcutText(9);
@@ -112,6 +132,7 @@ void WINAPI ContextCreateMenuHelper_Hook(void* self, void* flyout, void* items) 
         }
         muxc::RadioMenuFlyoutItem entry;
         entry.Text(Str(L"menu.columns"));
+        entry.Name(L"WindhawkContextColumns");  // The toolbar's View menu takes it out again if this menu is that one (10).
         entry.GroupName(group);
         entry.Icon(MakeColumnsIcon());
         entry.IsChecked(state->on);

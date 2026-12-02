@@ -120,6 +120,7 @@ std::atomic<bool> g_sidebarHeaderHover{false};  // The section headers have a ho
 std::atomic<unsigned> g_sidebarSettingsVersion{0};  // Counts the changes of the sidebar's settings: a sidebar made earlier is made again.
 std::atomic<bool> g_columnNotice{true};        // A notice in an empty column, and a spinner while one loads.
 std::atomic<bool> g_sidebarKeyboard{false};    // The keyboard stays in the sidebar after a click on a row.
+std::atomic<bool> g_sidebarShortcut{false};  // Ctrl+B shows and hides the navigation pane.
 std::atomic<bool> g_sidebarTagCounts{false};   // A file count at the right of each tag row.
 std::atomic<bool> g_sidebarDriveSpace{false};  // A free-space bar along the bottom of a drive's row.
 std::atomic<bool> g_sidebarDriveEject{false};  // An eject button on a removable drive's row.
@@ -340,6 +341,8 @@ struct Entry {
     // 2 on a network location, 3 on a device such as a phone, 4 a cloud file
     // kept on this device, 5 a cloud file that is downloaded.
     int remote = 0;
+    // A hidden item (shown when Explorer shows hidden items): its icon is dimmed, as in Explorer's own views.
+    bool ghosted = false;
     // A shortcut to a folder: it opens as that folder, in the next column.
     Pidl linkTarget;
 };

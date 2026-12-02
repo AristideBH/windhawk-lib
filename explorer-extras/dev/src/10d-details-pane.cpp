@@ -61,6 +61,12 @@ struct DetailsPane {
     muxc::Grid body{nullptr};   // The opaque layer: slides and fades when the pane comes and goes.
     int bgMode = -99;           // The background mode last applied to the body, and its theme.
     bool bgDark = false;
+    // Explorer's splitter between the file area and the pane is opaque: the island covers it too (its left edge widened over
+    // it), with a thin divider, and a grip that hands a drag to the splitter (as the sidebar's right edge, 10j).
+    int passWidth = 0;          // The splitter's width under the island's left edge (pixels), 0 when there is none.
+    bool uncovered = false;     // A drag on the splitter: the island leaves it free until the splitter holds the mouse.
+    muxc::Border grip{nullptr};
+    double insetShown = -1;     // The left inset last given to the page (DIPs).
     mux::UIElement preview{nullptr};  // The big preview: the only part that slides with the direction.
     mux::UIElement spinner{nullptr};  // Turns in the corner of the card until the real preview is loaded.
     mux::UIElement toggle{nullptr};   // The corner button: thumbnail or preview.
@@ -2758,6 +2764,19 @@ void PaneMenuSetup(WindowState* state, ItemsVector const& items) {
             }
         }
         if (natives.size() < 2) {
+            // No separator between the layouts and the two pane entries (This PC, on a recent build): they are the radio items of
+            // the group "Panes".
+            natives.clear();
+            for (uint32_t i = 0; i < items.Size() && natives.size() < 2; i++) {
+                if (auto radio = items.GetAt(i).try_as<muxc::RadioMenuFlyoutItem>(); radio && radio.GroupName() == L"Panes") {
+                    if (natives.empty()) {
+                        firstIndex = i;
+                    }
+                    natives.push_back(radio);
+                }
+            }
+        }
+        if (natives.size() < 2) {
             Wh_Log(L"view menu: the Details and Preview entries were not found");
             return;
         }
@@ -3266,6 +3285,48 @@ void PaneCreateIsland(WindowState* state, DetailsPane* pane, RECT const& r) {
     scroller.HorizontalScrollBarVisibility(muxc::ScrollBarVisibility::Disabled);
     body.Children().Append(inner);
     root.Children().Append(body);
+    {
+        // The left edge, over Explorer's splitter: a divider that always shows, and the grip.
+        auto divider = LoadXaml(std::wstring(L"<Border ") + kXamlNs + L" Background='{ThemeResource DividerStrokeColorDefaultBrush}'/>")
+                           .as<muxc::Border>();
+        divider.Width(1);
+        divider.HorizontalAlignment(mux::HorizontalAlignment::Left);
+        divider.VerticalAlignment(mux::VerticalAlignment::Stretch);
+        divider.IsHitTestVisible(false);
+        root.Children().Append(divider);
+        muxc::Border grip;
+        grip.HorizontalAlignment(mux::HorizontalAlignment::Left);
+        grip.VerticalAlignment(mux::VerticalAlignment::Stretch);
+        grip.Width(0);
+        grip.Background(Brush(0, 0, 0, 0));
+        try {
+            grip.as<mux::IUIElementProtected>().ProtectedCursor(winrt::Microsoft::UI::Input::InputSystemCursor::Create(
+                winrt::Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast));
+        } catch (...) {
+        }
+        Keep(grip, grip.PointerPressed(winrt::auto_revoke, [state](Inspectable const&, mux::Input::PointerRoutedEventArgs const& args) {
+            DetailsPane* p = state->details;
+            if (!p || p->passWidth <= 0 || !p->bridge || p->uncovered ||
+                args.Pointer().PointerDeviceType() != winrt::Microsoft::UI::Input::PointerDeviceType::Mouse) {
+                return;
+            }
+            args.Handled(true);
+            p->uncovered = true;
+            RECT r = p->rect;
+            r.left += p->passWidth;
+            p->bridge.MoveAndResize(winrt::Windows::Graphics::RectInt32{r.left, r.top, r.right - r.left, r.bottom - r.top});
+            p->rect = r;
+            INPUT input[2] = {};  // The press again, now on the splitter.
+            input[0].type = INPUT_MOUSE;
+            input[0].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            input[1].type = INPUT_MOUSE;
+            input[1].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            SendInput(2, input, sizeof(INPUT));
+            LogVerbose(L"details pane: the splitter takes the drag");
+        }));
+        root.Children().Append(grip);
+        pane->grip = grip;
+    }
     // Built into locals and handed to the pane only when it all worked: a throw halfway leaves the pane without a source, so the
     // next tick tries again, and nothing calls a method of a bridge that is not there.
     auto source = mux::Hosting::DesktopWindowXamlSource();
@@ -3512,6 +3573,45 @@ void PaneStep(WindowState* state, DetailsPane* pane) {
         GetWindowRect(host, &r);
         MapWindowPoints(HWND_DESKTOP, state->topLevel, (POINT*)&r, 2);
         gone = r.right - r.left < 40 || r.bottom - r.top < 40;
+        // Explorer's splitter between the file area and the pane: the island goes over it, except while a drag on it starts.
+        pane->passWidth = 0;
+        HWND fileArea = gone ? nullptr : FindVisibleChild(state->topLevel, L"SHELLDLL_DefView");
+        RECT view;
+        if (fileArea && GetWindowRect(fileArea, &view)) {
+            MapWindowPoints(HWND_DESKTOP, state->topLevel, (POINT*)&view, 2);
+            if (view.right < r.left && r.left - view.right <= 24 && view.top < r.bottom && view.bottom > r.top) {
+                pane->passWidth = r.left - view.right;
+                r.left = view.right;
+            }
+        }
+        if (pane->passWidth > 0 && pane->uncovered) {
+            // Once the splitter holds the mouse (its drag has started), or the button is up, the island covers it again.
+            HWND captured = GetCapture();
+            HWND island = pane->bridge ? (HWND)pane->bridge.WindowId().Value : nullptr;
+            bool splitterHolds = captured && GetAncestor(captured, GA_ROOT) == state->topLevel && captured != island &&
+                                 GetParent(captured) != island;
+            if (splitterHolds || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+                pane->uncovered = false;
+            }
+        }
+        if (pane->passWidth <= 0) {
+            pane->uncovered = false;
+        } else if (pane->uncovered) {
+            r.left += pane->passWidth;
+        }
+        // The page keeps its place: it starts after the splitter, only the background and the divider go over it.
+        if (pane->inner && pane->bridge) {
+            double scale = GetDpiForWindow((HWND)pane->bridge.WindowId().Value) / 96.0;
+            scale = scale > 0 ? scale : 1.0;
+            double inset = pane->passWidth > 0 && !pane->uncovered ? pane->passWidth / scale : 0.0;
+            if (inset != pane->insetShown) {
+                pane->insetShown = inset;
+                pane->inner.Margin(mux::Thickness{inset, 0, 0, 0});
+            }
+            if (pane->grip) {
+                pane->grip.Width(inset > 0 ? inset + 2 : 0.0);
+            }
+        }
     }
     // Explorer keeps the pane per tab and per window: a tab or a window that comes to the front is
     // brought to what the user chose last, once, through Explorer's own control.
