@@ -154,13 +154,27 @@ std::vector<std::wstring> TagIndexPathsWith(TagIndexData const& data, std::wstri
 }
 
 // The files that carry a tag, with their size, date and kind. An item that is gone is dropped from the data.
-std::vector<IndexedFile> TagIndexFilesIn(TagIndexData& data, std::wstring const& tag, bool* pruned = nullptr) {
+// With a `mutex`, the data is locked only to copy the paths and to drop an item: the file system is asked outside it.
+std::vector<IndexedFile> TagIndexFilesIn(TagIndexData& data, std::wstring const& tag, bool* pruned = nullptr,
+                                         std::mutex* mutex = nullptr) {
     std::vector<IndexedFile> files;
-    for (auto const& path : TagIndexPathsWith(data, tag)) {
+    std::vector<std::wstring> paths;
+    {
+        std::unique_lock<std::mutex> lock;
+        if (mutex) {
+            lock = std::unique_lock<std::mutex>(*mutex);
+        }
+        paths = TagIndexPathsWith(data, tag);
+    }
+    for (auto const& path : paths) {
         WIN32_FILE_ATTRIBUTE_DATA info;
         if (!GetFileAttributesExW(TagIndexLong(path).c_str(), GetFileExInfoStandard, &info)) {
             DWORD error = GetLastError();
             if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+                std::unique_lock<std::mutex> lock;
+                if (mutex) {
+                    lock = std::unique_lock<std::mutex>(*mutex);
+                }
                 data.files.erase(TagIndexKey(path));
                 if (pruned) {
                     *pruned = true;
@@ -186,6 +200,7 @@ bool TagIndexScanRoot(TagIndexData& data, std::wstring root, bool skipSystem, bo
         root.pop_back();
     }
     size_t rootLength = root.size();
+    std::unordered_set<std::wstring> ensured;  // The tag names already given to the list by this walk.
     std::vector<std::wstring> stack{root};
     while (!stack.empty()) {
         if (cancel || g_unloading) {
@@ -244,7 +259,7 @@ bool TagIndexScanRoot(TagIndexData& data, std::wstring root, bool skipSystem, bo
                 if (ensureTags) {
                     for (auto const& tag : tags) {
                         std::wstring shown = TagShownName(tag);
-                        if (!shown.empty()) {
+                        if (!shown.empty() && ensured.insert(TagIndexKey(shown)).second) {
                             TagListEnsure(shown, tag.colour);
                         }
                     }
@@ -487,29 +502,21 @@ ULONGLONG g_tagIndexDirtyAt = 0;      // GetTickCount64 of the last change.
 std::mutex g_tagIndexRunMutex;        // Start and stop.
 bool g_tagIndexStarted = false;
 std::atomic<bool> g_tagIndexStop{false};
-std::atomic<bool> g_tagIndexRescan{false};
+std::atomic<bool> g_tagIndexStarting{false};  // The index thread has not loaded the file and taken its role yet.
+std::set<std::wstring> g_tagIndexOverflowed;  // Drives to walk again. Under g_tagIndexMutex.
+// The writes noted while the saved file was being read: the load must not lose them. Under g_tagIndexMutex.
+std::vector<std::pair<std::wstring, std::vector<LabelTag>>> g_tagIndexNoted;
 std::atomic<bool> g_tagIndexOwner{false};
 std::atomic<bool> g_tagIndexReady{false};
 std::atomic<size_t> g_tagIndexSeen{0};
 HANDLE g_tagIndexStopEvent = nullptr;
 HANDLE g_tagIndexLock = INVALID_HANDLE_VALUE;
-[[clang::no_destroy]] std::vector<std::thread> g_tagIndexThreads;
+[[clang::no_destroy]] std::optional<std::vector<std::thread>> g_tagIndexThreads;
 
 ULONGLONG TagIndexNow() {
     FILETIME time;
     GetSystemTimeAsFileTime(&time);
     return ((ULONGLONG)time.dwHighDateTime << 32) | time.dwLowDateTime;
-}
-
-std::wstring TagIndexFolder() {
-    wchar_t buffer[MAX_PATH];
-    DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);
-    if (!length || length >= MAX_PATH) {
-        return L"";
-    }
-    std::wstring dir = std::wstring(buffer) + L"\\ExplorerExtras";
-    CreateDirectoryW(dir.c_str(), nullptr);
-    return dir;
 }
 
 bool TagIndexReadFile(std::wstring const& path, std::wstring* text, ULONGLONG* stamp) {
@@ -544,12 +551,9 @@ bool TagIndexReadFile(std::wstring const& path, std::wstring* text, ULONGLONG* s
 
 // Reads the saved index when it is newer than what is held. The caller holds the mutex.
 void TagIndexLoadLocked(bool force) {
-    std::wstring folder = TagIndexFolder();
-    if (folder.empty()) {
-        return;
-    }
+    std::wstring target = ModStorageFile(L"tagindex", L".txt");
     WIN32_FILE_ATTRIBUTE_DATA info;
-    if (!GetFileAttributesExW((folder + L"\\tagindex.txt").c_str(), GetFileExInfoStandard, &info)) {
+    if (target.empty() || !GetFileAttributesExW(target.c_str(), GetFileExInfoStandard, &info)) {
         return;
     }
     ULONGLONG stamp = ((ULONGLONG)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
@@ -560,7 +564,7 @@ void TagIndexLoadLocked(bool force) {
     ULONGLONG readStamp = 0;
     TagIndexData data;
     ULONGLONG scanDone = 0;
-    if (TagIndexReadFile(folder + L"\\tagindex.txt", &text, &readStamp) && TagIndexParse(text, &data, &scanDone)) {
+    if (TagIndexReadFile(target, &text, &readStamp) && TagIndexParse(text, &data, &scanDone)) {
         g_tagIndex = std::move(data);
         g_tagIndexScanDone = scanDone;
         g_tagIndexLoadedStamp = readStamp;
@@ -568,15 +572,14 @@ void TagIndexLoadLocked(bool force) {
 }
 
 void TagIndexSaveLocked() {
-    std::wstring folder = TagIndexFolder();
-    if (folder.empty()) {
+    std::wstring target = ModStorageFile(L"tagindex", L".txt");
+    if (target.empty()) {
         return;
     }
     std::wstring text = TagIndexSerialize(g_tagIndex, g_tagIndexScanDone);
     int bytes = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), (int)text.size(), nullptr, 0, nullptr, nullptr);
     std::string utf8((size_t)bytes, '\0');
     WideCharToMultiByte(CP_UTF8, 0, text.c_str(), (int)text.size(), utf8.data(), bytes, nullptr, nullptr);
-    std::wstring target = folder + L"\\tagindex.txt";
     std::wstring temp = target + L".tmp";
     HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
@@ -613,6 +616,18 @@ std::vector<std::wstring> TagIndexFixedRoots() {
     return roots;
 }
 
+// The list gets the names it lacks among `tags`.
+void TagIndexEnsureTags(std::vector<LabelTag> const& tags) {
+    std::map<std::wstring, int> names;
+    for (auto const& tag : tags) {
+        std::wstring shown = TagShownName(tag);
+        if (!shown.empty()) {
+            names.emplace(shown, tag.colour);
+        }
+    }
+    TagListEnsureBatch(names);
+}
+
 // A stream write seen by a watcher: read the file again and bring the index in line.
 void TagIndexReread(std::wstring const& path) {
     // A file is read at most once a second: something that rewrites streams in a loop (or a sync client) must not
@@ -634,12 +649,7 @@ void TagIndexReread(std::wstring const& path) {
     std::vector<LabelTag> tags;
     LabelsReadResult result = LabelsReadFileEx(TagIndexLong(path), &tags);
     if (result == LabelsReadResult::Ok || result == LabelsReadResult::Failed) {
-        for (auto const& tag : tags) {
-            std::wstring shown = TagShownName(tag);
-            if (!shown.empty()) {
-                TagListEnsure(shown, tag.colour);
-            }
-        }
+        TagIndexEnsureTags(tags);
         std::lock_guard<std::mutex> lock(g_tagIndexMutex);
         TagIndexSet(g_tagIndex, path, result == LabelsReadResult::Ok ? tags : std::vector<LabelTag>());
         TagIndexMarkDirtyLocked();
@@ -675,7 +685,8 @@ void TagIndexWatchRoot(std::wstring root) {
             break;
         }
         if (!GetOverlappedResult(dir, &overlapped, &bytes, FALSE) || bytes == 0) {
-            g_tagIndexRescan = true;  // The notifications overflowed: walk the drive again.
+            std::lock_guard<std::mutex> lock(g_tagIndexMutex);
+            g_tagIndexOverflowed.insert(root);  // The notifications overflowed: walk this drive again.
             continue;
         }
         std::vector<std::wstring> reads;
@@ -711,20 +722,26 @@ void TagIndexWatchRoot(std::wstring root) {
     CloseHandle(dir);
 }
 
-void TagIndexScanAll() {
+// Walks one drive and puts what it found in the place of its entries. False when it was asked to stop.
+bool TagIndexScanDrive(std::wstring const& root, std::atomic<size_t>* seen) {
     SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
-    g_tagIndexSeen = 0;
-    std::atomic<bool> noCancel{false};
-    for (auto const& root : TagIndexFixedRoots()) {
-        TagIndexData found;
-        std::atomic<bool>& stop = g_tagIndexStop;
-        if (!TagIndexScanRoot(found, root, true, true, stop, &g_tagIndexSeen)) {
-            SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
-            return;
-        }
+    TagIndexData found;
+    bool finished = TagIndexScanRoot(found, root, true, true, g_tagIndexStop, seen);
+    if (finished) {
         std::lock_guard<std::mutex> lock(g_tagIndexMutex);
         TagIndexReplaceRoot(g_tagIndex, root, std::move(found));
         TagIndexMarkDirtyLocked();
+    }
+    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+    return finished;
+}
+
+void TagIndexScanAll() {
+    g_tagIndexSeen = 0;
+    for (auto const& root : TagIndexFixedRoots()) {
+        if (!TagIndexScanDrive(root, &g_tagIndexSeen)) {
+            return;
+        }
     }
     {
         std::lock_guard<std::mutex> lock(g_tagIndexMutex);
@@ -734,15 +751,15 @@ void TagIndexScanAll() {
                (unsigned long long)g_tagIndex.files.size());
     }
     g_tagIndexReady = true;
-    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
 }
 
 void TagIndexMaintain() {
-    const ULONGLONG kTenMinutes = 10ULL * 60 * 10000000;
+    const ULONGLONG kOneDay = 24ULL * 60 * 60 * 10000000;
+    const ULONGLONG kRescanCooldownMs = 60ULL * 60 * 1000;
     bool due;
     {
         std::lock_guard<std::mutex> lock(g_tagIndexMutex);
-        due = g_tagIndexScanDone == 0 || TagIndexNow() - g_tagIndexScanDone > kTenMinutes;
+        due = g_tagIndexScanDone == 0 || TagIndexNow() - g_tagIndexScanDone > kOneDay;
         if (!due) {
             g_tagIndexReady = true;
         }
@@ -750,12 +767,29 @@ void TagIndexMaintain() {
     if (due) {
         TagIndexScanAll();
     }
+    std::map<std::wstring, ULONGLONG> rescanned;  // GetTickCount64 of each drive's last walk after an overflow.
     while (!g_tagIndexStop && !g_unloading) {
         if (WaitForSingleObject(g_tagIndexStopEvent, 1000) == WAIT_OBJECT_0) {
             break;
         }
-        if (g_tagIndexRescan.exchange(false)) {
-            TagIndexScanAll();
+        std::wstring root;
+        {
+            std::lock_guard<std::mutex> lock(g_tagIndexMutex);
+            ULONGLONG now = GetTickCount64();
+            for (auto const& candidate : g_tagIndexOverflowed) {
+                auto last = rescanned.find(candidate);
+                if (last == rescanned.end() || now - last->second >= kRescanCooldownMs) {
+                    root = candidate;  // One in the cooldown stays in the set until it ends.
+                    rescanned[root] = now;
+                    break;
+                }
+            }
+            if (!root.empty()) {
+                g_tagIndexOverflowed.erase(root);
+            }
+        }
+        if (!root.empty()) {
+            TagIndexScanDrive(root, nullptr);
         }
         std::lock_guard<std::mutex> lock(g_tagIndexMutex);
         if (g_tagIndexDirty && GetTickCount64() - g_tagIndexDirtyAt >= 5000) {
@@ -764,9 +798,77 @@ void TagIndexMaintain() {
     }
 }
 
+// The index thread: reads the saved file, takes the role of owner when no other process has it, and as the owner walks
+// and watches the drives.
+void TagIndexMain() {
+    if (!ModStorageDir().empty()) {
+        CreateDirectoryW(ModStorageDir().c_str(), nullptr);
+    }
+    TagIndexData data;
+    ULONGLONG scanDone = 0;
+    ULONGLONG stamp = 0;
+    std::wstring text;
+    std::wstring target = ModStorageFile(L"tagindex", L".txt");
+    bool read = !target.empty() && TagIndexReadFile(target, &text, &stamp) && TagIndexParse(text, &data, &scanDone);
+    // Every tag the saved index knows is in the tag list (a list that was lost or reset fills again).
+    std::map<std::wstring, int> known;
+    for (auto const& item : data.files) {
+        if (!TagIndexInTemp(item.second.path)) {
+            for (auto const& tag : item.second.tags) {
+                std::wstring shown = TagShownName(tag);
+                if (!shown.empty()) {
+                    known.emplace(shown, tag.colour);
+                }
+            }
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_tagIndexMutex);
+        if (read) {
+            g_tagIndex = std::move(data);
+            g_tagIndexScanDone = scanDone;
+            g_tagIndexLoadedStamp = stamp;
+        }
+        for (auto const& note : g_tagIndexNoted) {
+            TagIndexSet(g_tagIndex, note.first, note.second);
+            TagIndexMarkDirtyLocked();
+        }
+        g_tagIndexNoted.clear();
+    }
+    if (g_tagIndexStop || g_unloading) {
+        return;
+    }
+    TagListEnsureBatch(known);
+    std::wstring lockPath = ModStorageFile(L"tagindex", L".lock");
+    if (!lockPath.empty()) {
+        g_tagIndexLock = CreateFileW(lockPath.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    }
+    g_tagIndexOwner = g_tagIndexLock != INVALID_HANDLE_VALUE;
+    {
+        std::lock_guard<std::mutex> lock(g_tagIndexMutex);
+        g_tagIndexStarting = false;
+        g_tagIndexNoted.clear();
+        Wh_Log(L"TAGINDEX start, owner=%d, %llu items loaded", g_tagIndexOwner ? 1 : 0, (unsigned long long)g_tagIndex.files.size());
+        if (!g_tagIndexOwner) {
+            if (g_tagIndexScanDone != 0) {
+                g_tagIndexReady = true;
+            }
+            return;
+        }
+    }
+    std::vector<std::thread> watchers;
+    for (auto const& root : TagIndexFixedRoots()) {
+        watchers.emplace_back(TagIndexWatchRoot, root);
+    }
+    TagIndexMaintain();
+    for (auto& watcher : watchers) {
+        watcher.join();
+    }
+}
+
 // A non-owner process reads the file the owner saved when it is newer than what it holds.
 void TagIndexRefresh() {
-    if (!g_tagIndexOwner) {
+    if (!g_tagIndexStarting && !g_tagIndexOwner) {
         std::lock_guard<std::mutex> lock(g_tagIndexMutex);
         TagIndexLoadLocked(false);
         if (g_tagIndexScanDone != 0) {
@@ -781,48 +883,15 @@ void TagIndexRefresh() {
 // index: it walks the drives and watches them. Any other reads what it saved.
 void TagIndexStart() {
     std::lock_guard<std::mutex> run(g_tagIndexRunMutex);
-    if (g_tagIndexStarted) {
+    if (g_tagIndexStarted || g_unloading) {
         return;
     }
     g_tagIndexStarted = true;
     g_tagIndexStop = false;
     g_tagIndexStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    {
-        std::lock_guard<std::mutex> lock(g_tagIndexMutex);
-        TagIndexLoadLocked(true);
-    }
-    // Every tag the saved index knows is in the tag list (a list that was lost or reset fills again).
-    {
-        std::vector<LabelTag> known;
-        {
-            std::lock_guard<std::mutex> lock(g_tagIndexMutex);
-            for (auto const& item : g_tagIndex.files) {
-                if (!TagIndexInTemp(item.second.path)) {
-                    known.insert(known.end(), item.second.tags.begin(), item.second.tags.end());
-                }
-            }
-        }
-        for (auto const& tag : known) {
-            std::wstring shown = TagShownName(tag);
-            if (!shown.empty()) {
-                TagListEnsure(shown, tag.colour);
-            }
-        }
-    }
-    std::wstring folder = TagIndexFolder();
-    if (!folder.empty()) {
-        g_tagIndexLock = CreateFileW((folder + L"\\tagindex.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
-                                     FILE_ATTRIBUTE_NORMAL, nullptr);
-    }
-    g_tagIndexOwner = g_tagIndexLock != INVALID_HANDLE_VALUE;
-    Wh_Log(L"TAGINDEX start, owner=%d, %llu items loaded", g_tagIndexOwner ? 1 : 0, (unsigned long long)g_tagIndex.files.size());
-    if (!g_tagIndexOwner) {
-        return;
-    }
-    g_tagIndexThreads.emplace_back(TagIndexMaintain);
-    for (auto const& root : TagIndexFixedRoots()) {
-        g_tagIndexThreads.emplace_back(TagIndexWatchRoot, root);
-    }
+    g_tagIndexStarting = true;
+    g_tagIndexThreads.emplace();
+    g_tagIndexThreads->emplace_back(TagIndexMain);
 }
 
 // Joins every thread of the index and saves it. Safe to call when it was never started.
@@ -835,12 +904,20 @@ void TagIndexStop() {
     if (g_tagIndexStopEvent) {
         SetEvent(g_tagIndexStopEvent);
     }
-    for (auto& thread : g_tagIndexThreads) {
-        if (thread.joinable()) {
-            thread.join();
+    if (g_tagIndexThreads) {
+        for (auto& thread : *g_tagIndexThreads) {
+            if (thread.joinable()) {
+                thread.join();
+            }
         }
+        g_tagIndexThreads.reset();
     }
-    g_tagIndexThreads.clear();
+    g_tagIndexStarting = false;
+    {
+        std::lock_guard<std::mutex> lock(g_tagIndexMutex);
+        g_tagIndexNoted.clear();
+        g_tagIndexOverflowed.clear();
+    }
     if (g_tagIndexOwner) {
         std::lock_guard<std::mutex> lock(g_tagIndexMutex);
         if (g_tagIndexDirty) {
@@ -871,10 +948,10 @@ size_t TagIndexProgress() {
 
 std::vector<IndexedFile> TagIndexFiles(std::wstring const& tag) {
     TagIndexRefresh();
-    std::lock_guard<std::mutex> lock(g_tagIndexMutex);
     bool pruned = false;
-    auto files = TagIndexFilesIn(g_tagIndex, tag, &pruned);
+    auto files = TagIndexFilesIn(g_tagIndex, tag, &pruned, &g_tagIndexMutex);
     if (pruned) {
+        std::lock_guard<std::mutex> lock(g_tagIndexMutex);
         TagIndexMarkDirtyLocked();
     }
     return files;
@@ -891,13 +968,11 @@ void TagIndexNoteWrite(std::wstring const& path, std::vector<LabelTag> const& ta
     if (TagIndexInTemp(path)) {
         return;
     }
-    for (auto const& tag : tags) {
-        std::wstring shown = TagShownName(tag);
-        if (!shown.empty()) {
-            TagListEnsure(shown, tag.colour);
-        }
-    }
+    TagIndexEnsureTags(tags);
     std::lock_guard<std::mutex> lock(g_tagIndexMutex);
+    if (g_tagIndexStarting) {
+        g_tagIndexNoted.emplace_back(path, tags);
+    }
     TagIndexSet(g_tagIndex, path, tags);
     TagIndexMarkDirtyLocked();
 }

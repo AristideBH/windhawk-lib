@@ -16,7 +16,21 @@ bool LocationsGrouped(size_t driveEntryCount) {
 
 namespace {
 
+// The names of cloud roots, OneDrive accounts and phones come from outside and can hold characters an INI key cannot
+// (a portable Windhawk keeps values in one): they are hashed (64-bit FNV-1a).
 std::wstring LocationValueName(std::wstring const& key) {
+    for (const wchar_t* prefix : {L"phone.", L"cloud.", L"onedrive."}) {
+        if (key.rfind(prefix, 0) == 0) {
+            unsigned long long hash = 14695981039346656037ULL;
+            for (wchar_t c : key.substr(wcslen(prefix))) {
+                hash = (hash ^ (c & 0xFF)) * 1099511628211ULL;
+                hash = (hash ^ (c >> 8)) * 1099511628211ULL;
+            }
+            wchar_t text[17];
+            swprintf_s(text, L"%016llx", hash);
+            return L"sidebar.loc." + std::wstring(prefix) + text;
+        }
+    }
     return L"sidebar.loc." + key;
 }
 
@@ -241,7 +255,11 @@ void LocationRefreshRemote() {
 }  // namespace
 
 bool LocationVisible(std::wstring const& key) {
-    return Wh_GetIntValue(LocationValueName(key).c_str(), 1) != 0;
+    int value = Wh_GetIntValue(LocationValueName(key).c_str(), -1);
+    if (value < 0) {
+        value = Wh_GetIntValue((L"sidebar.loc." + key).c_str(), 1);  // As earlier versions named it.
+    }
+    return value != 0;
 }
 
 void LocationSetVisible(std::wstring const& key, bool visible) {
@@ -447,9 +465,13 @@ void SidebarRefreshDriveSpace(WindowState* state, SidebarPanel* panel) {
     if (panel->driveBars.empty() || !state->queue) {
         return;
     }
+    auto busy = panel->driveSpaceBusy;
+    if (busy->exchange(true)) {
+        return;  // A slow drive still has not answered: no second thread waits behind it.
+    }
     auto bars = panel->driveBars;
     mud::DispatcherQueue queue = state->queue;
-    StartModThread([bars, queue]() {
+    bool started = StartModThread([state, bars, queue, busy]() {
         auto result = std::make_shared<std::vector<std::pair<double, double>>>();  // used, total (bytes)
         for (auto const& entry : bars) {
             ULARGE_INTEGER freeBytes{}, total{}, totalFree{};
@@ -459,12 +481,13 @@ void SidebarRefreshDriveSpace(WindowState* state, SidebarPanel* panel) {
                 result->push_back({0, 0});
             }
         }
+        *busy = false;
         if (g_unloading) {
             return;
         }
         try {
-            queue.TryEnqueue([bars, result]() {
-                if (g_unloading) {
+            queue.TryEnqueue([state, bars, result]() {
+                if (g_unloading || StateForThisThread(false) != state) {
                     return;
                 }
                 for (size_t i = 0; i < bars.size() && i < result->size(); i++) {
@@ -490,6 +513,9 @@ void SidebarRefreshDriveSpace(WindowState* state, SidebarPanel* panel) {
         } catch (...) {
         }
     });
+    if (!started) {
+        *busy = false;
+    }
 }
 
 // The eject button of a removable drive's row: at the right, shown while the pointer is over the row. It asks the shell's own
@@ -571,7 +597,12 @@ SidebarRow SidebarLocationRow(WindowState* state, SidebarPanel* panel, LocationE
     // The shell's menu of the place, with "Hide from sidebar".
     std::wstring key = entry.key;
     std::wstring path = entry.path;
-    Keep(row.button, row.button.RightTapped(winrt::auto_revoke, [state, panel, button = row.button, pidl, key, path](Inspectable const&, mux::Input::RightTappedRoutedEventArgs const& args) {
+    Keep(row.button, row.button.RightTapped(winrt::auto_revoke, [state, pidl, key, path](Inspectable const& sender, mux::Input::RightTappedRoutedEventArgs const& args) {
+        auto button = sender.try_as<muxc::Button>();  // Not captured: the button would hold itself.
+        SidebarPanel* panel = state->sidebar;
+        if (!button || !panel) {
+            return;
+        }
         std::vector<MenuItemSet::Extra> extras;
         MenuItemSet::Extra hide;
         hide.text = Str(L"sidebar.hide");
@@ -580,6 +611,9 @@ SidebarRow SidebarLocationRow(WindowState* state, SidebarPanel* panel, LocationE
             LocationSetVisible(key, false);
             if (state->queue) {
                 state->queue.TryEnqueue([state]() {
+                    if (g_unloading || StateForThisThread(false) != state) {
+                        return;
+                    }
                     if (state->sidebar) {
                         SidebarFillLocations(state, state->sidebar);
                     }
@@ -616,7 +650,12 @@ void SidebarAddDriveGroup(WindowState* state, SidebarPanel* panel, muxc::StackPa
     if (computerPidl) {
         // This PC's own shell menu (Open, Manage, Map network drive, Properties), with "Map network drive" as a row of its own (the
         // shell's id of that verb is not written anywhere I could read: the likely ones are listed, the debug log names the rest).
-        Keep(groupRow.button, groupRow.button.RightTapped(winrt::auto_revoke, [state, panel, button = groupRow.button, computerPidl](Inspectable const&, mux::Input::RightTappedRoutedEventArgs const& args) {
+        Keep(groupRow.button, groupRow.button.RightTapped(winrt::auto_revoke, [state, computerPidl](Inspectable const& sender, mux::Input::RightTappedRoutedEventArgs const& args) {
+            auto button = sender.try_as<muxc::Button>();
+            SidebarPanel* panel = state->sidebar;
+            if (!button || !panel) {
+                return;
+            }
             SidebarShowItemMenu(state, panel, button, computerPidl.get(), std::wstring(), {}, {},
                                 {L"connectnetworkdrive", L"mapnetdrive", L"mapnetworkdrive", L"mapdrive", L"connect"}, args);
         }));
@@ -688,10 +727,17 @@ void SidebarFillLocationsMenu(WindowState* state, SidebarPanel* panel, std::vect
         item.Text(entry.name);
         item.IsChecked(entry.visible);
         std::wstring key = entry.key;
-        Keep(item, item.Click(winrt::auto_revoke, [state, key, item](Inspectable const&, mux::RoutedEventArgs const&) {
+        Keep(item, item.Click(winrt::auto_revoke, [state, key](Inspectable const& sender, mux::RoutedEventArgs const&) {
+            auto item = sender.try_as<muxc::ToggleMenuFlyoutItem>();  // Not captured: the item would hold itself.
+            if (!item) {
+                return;
+            }
             LocationSetVisible(key, item.IsChecked());
             if (state->queue) {
                 state->queue.TryEnqueue([state]() {
+                    if (g_unloading || StateForThisThread(false) != state) {
+                        return;
+                    }
                     if (state->sidebar) {
                         SidebarFillLocations(state, state->sidebar);
                     }

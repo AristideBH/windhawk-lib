@@ -2,6 +2,22 @@
 
 Versions are the `@version` of the mod. The newest is first. Dates are when the version was tested by the author.
 
+## 1.1.10 (2026-12-28)
+
+### Changed
+- **Favorites:** the menu and the drop hint now say **Quick access**, which is what Sidebar Favorites are.
+- **Tags:** one change (rename, colour, delete) runs at a time, for all windows. It goes on when the sidebar is made again, and a second one shows a notice.
+- **Tag index:** the drives are walked again at start only after 24 hours, and a watcher that overflows rescans its own drive only, at most once an hour.
+- **Storage:** the tag list and the tag index are now files in the mod's storage folder, one per user. The tag list is moved there once; the index is built again.
+- **Portable Windhawk:** the order of Favorites and tags, and hidden places, are kept in values an INI file can hold.
+
+### Fixed
+- **Sidebar:** a folder name with a quote or an ampersand no longer stops the sidebar from being built, and a failed build is not retried all the time.
+- **Tag lists:** the periodic reload no longer ends a name being typed, and unchanged rows and icons are no longer made again.
+- **Settings:** the sidebar is made again only when one of its settings changes.
+- **Startup:** the saved tag index is read on a background thread.
+- **Stability:** handlers that held their own element, queued work for a closed window, a slow drive piling up threads and a few unload cases.
+
 ## 1.1.9 (2026-12-28)
 
 ### Fixed

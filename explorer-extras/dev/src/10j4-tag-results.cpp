@@ -118,6 +118,8 @@ struct TagViewPanel {
     unsigned generation = 0;
     bool loading = false;
     unsigned ticks = 0;
+    unsigned tabWalkAfter = 0;  // The tick from which the selected tab is looked for again, after a walk that found none.
+    std::wstring shownSig;      // What the rows on the canvas were made from.
     // The title of the tab the list is in: Explorer's tab item (TabViewItem) holds a StackPanel header [spinner, TextBlock] that its
     // own code writes, and an IconSource. While the list shows, the text is the tag's name and count and the icon is the tag's.
     winrt::weak_ref<muxc::TabViewItem> tabItem;
@@ -136,7 +138,6 @@ void TagResultsShow(WindowState* state, std::wstring const& tag);
 
 namespace {
 
-void TagViewLoadSoon(WindowState* state);
 void TagViewLoadNow(WindowState* state);
 
 // Runs `work` after the handler that asked, on the window's thread: a handler of a row must not remake the rows (its own too).
@@ -144,8 +145,8 @@ void TagViewLater(WindowState* state, std::function<void()> work) {
     if (!state->queue) {
         return;
     }
-    state->queue.TryEnqueue([work]() {
-        if (!g_unloading) {
+    state->queue.TryEnqueue([state, work]() {
+        if (!(g_unloading || StateForThisThread(false) != state)) {
             try {
                 work();
             } catch (...) {
@@ -212,12 +213,13 @@ void TagViewTitle(WindowState* state, TagViewPanel* view) {
     try {
         auto item = view->tabItem.get();
         if (!item) {
-            if (!state->xamlRoot || view->titled) {
+            if (!state->xamlRoot || view->titled || view->ticks < view->tabWalkAfter) {
                 return;
             }
             int visited = 0;
             item = TagViewSelectedTab(state->xamlRoot.Content().try_as<mux::DependencyObject>(), 0, &visited);
             if (!item) {
+                view->tabWalkAfter = view->ticks + 50;  // A walk of thousands of elements: not at every tick.
                 return;
             }
             view->tabItem = item;
@@ -447,7 +449,10 @@ void TagViewRemoveTag(WindowState* state, std::vector<std::wstring> paths, TagDe
     auto shared = std::make_shared<std::vector<std::wstring>>(std::move(paths));
     LabelTag tag{def.colour, def.name};
     auto reload = [state]() {
-        if (state->tagView && !g_unloading) {
+        if (g_unloading || StateForThisThread(false) != state) {
+            return;
+        }
+        if (state->tagView) {
             state->tagView->loading = false;
             TagViewLoadNow(state);
         }
@@ -460,8 +465,7 @@ void TagViewRemoveTag(WindowState* state, std::vector<std::wstring> paths, TagDe
                                       }
                                   });
     if (!started) {
-        LabelsApplyToSelection(*shared, tag, false);
-        reload();
+        return;  // The mod is unloading, or no thread: the files are not written on the window's thread.
     }
     Wh_Log(L"tag \"%s\" removed from %d file(s) from its list", def.name.c_str(), (int)shared->size());
 }
@@ -539,6 +543,9 @@ void TagViewStartEdit(WindowState* state, std::wstring const& renaming, std::fun
                 muxc::ToolTipService::SetToolTip(box, winrt::box_value(winrt::hstring{wrong}));
                 return;
             }
+            if (wrong == Str(L"sidebar.tags.busy")) {
+                TagsBusyNotice(state);
+            }
         }
         *finished = true;
         g_renaming = false;
@@ -558,6 +565,7 @@ void TagViewStartEdit(WindowState* state, std::wstring const& renaming, std::fun
             if (v->canvas) {
                 v->canvas.Margin(mux::Thickness{0, 0, 0, 0});
             }
+            v->shownSig.clear();  // The renamed row was made see-through: the rows are made again.
             if (state->sidebar) {
                 SidebarFillTags(state, state->sidebar);
             }
@@ -741,6 +749,10 @@ void TagViewMakeRow(WindowState* state, TagViewPanel* view, size_t index) {
             args.Handled(true);
             muxc::MenuFlyout menu;
             TagsMenuItemsFor(state, menu.Items(), TagsDefOf(v->tagLines[index].name), true, [state](std::wstring const& name) {
+                if (TagsJobRunning()) {
+                    TagsBusyNotice(state);
+                    return;
+                }
                 TagViewEditSoon(state, name, TagsRenameAccept(state, name));  // In the list, over the tag's row.
             });
             TagViewShowMenu(menu, anchor, args.GetPosition(anchor));
@@ -838,7 +850,6 @@ void TagViewMakeRow(WindowState* state, TagViewPanel* view, size_t index) {
                     }
                 });
             };
-            auto grid = args.OriginalSource().try_as<mux::FrameworkElement>();
             auto anchor = v->realized.count(index) ? v->realized[index].grid : muxc::Grid{nullptr};
             if (!anchor) {
                 return;
@@ -927,12 +938,28 @@ void TagViewApply(WindowState* state, TagViewPanel* view) {
         std::stable_sort(view->tagLines.begin(), view->tagLines.end(),
                          [](TagViewPanel::TagLine const& a, TagViewPanel::TagLine const& b) { return a.count > b.count; });
     }
-    view->canvas.Children().Clear();
-    view->realized.clear();
-    if (view->editRow) {
-        view->canvas.Children().Append(view->editRow);  // A name being typed stays.
-    }
     size_t count = TagViewCount(view);
+    // Rows that would come out the same are kept, with their icons: the list is read again every few seconds.
+    std::wstring sig = (view->tagsMode ? L"tags" : L"files " + view->tag) + (LabelsDarkTheme() ? L"|dark" : L"|light");
+    if (view->tagsMode) {
+        for (auto const& line : view->tagLines) {
+            sig += L'\n' + line.name + L'|' + std::to_wstring(line.colour) + L'|' + std::to_wstring(line.count);
+        }
+    } else {
+        for (auto const& row : view->rows) {
+            sig += L'\n' + row.path + L'|' + std::to_wstring(row.size) + L'|' + std::to_wstring(row.modified.dwHighDateTime) +
+                   L'.' + std::to_wstring(row.modified.dwLowDateTime);
+        }
+    }
+    bool same = sig == view->shownSig && (count == 0 || !view->realized.empty());
+    if (!same) {
+        view->shownSig = std::move(sig);
+        view->canvas.Children().Clear();
+        view->realized.clear();
+        if (view->editRow) {
+            view->canvas.Children().Append(view->editRow);  // A name being typed stays.
+        }
+    }
     view->canvas.Height(count * kTagViewRow);
     std::set<size_t> kept;
     for (size_t i : view->selected) {
@@ -941,6 +968,9 @@ void TagViewApply(WindowState* state, TagViewPanel* view) {
         }
     }
     view->selected = kept;
+    for (auto const& entry : view->realized) {
+        TagViewSetSelectedLook(view, entry.first);
+    }
     view->columnHeader.Visibility(view->tagsMode ? mux::Visibility::Collapsed : mux::Visibility::Visible);
     if (view->root && view->root.RowDefinitions().Size() > 1) {
         // The list of tags has no column titles: their row takes no room, so the list starts under the title.
@@ -1004,7 +1034,7 @@ void TagViewLoadNow(WindowState* state) {
         }
         try {
             queue.TryEnqueue([state, view, generation, result]() {
-                if (g_unloading || state->tagView != view || view->generation != generation) {
+                if (g_unloading || StateForThisThread(false) != state || state->tagView != view || view->generation != generation) {
                     return;
                 }
                 view->loading = false;
@@ -1031,10 +1061,6 @@ void TagViewLoadNow(WindowState* state) {
     if (!started) {
         view->loading = false;
     }
-}
-
-void TagViewLoadSoon(WindowState* state) {
-    TagViewLoadNow(state);
 }
 
 void TagViewUpdateSortGlyphs(TagViewPanel* view) {
@@ -1442,6 +1468,7 @@ void TagViewOpen(WindowState* state, bool tagsMode, std::wstring const& tag) {
         }
         view->active = true;
         view->ticks = 0;
+        view->tabWalkAfter = 0;
         view->generation++;
         view->loading = false;
         panel->viewKey = tagsMode ? std::wstring(L"tags") : L"tag." + tag;
@@ -1465,6 +1492,32 @@ void TagViewOpen(WindowState* state, bool tagsMode, std::wstring const& tag) {
         view->root.Focus(mux::FocusState::Programmatic);
     } catch (...) {
         LogHresult(L"opening the tag list");
+    }
+}
+
+// Drops the name box of the list, if one is open or about to be.
+void TagViewCloseEdit(TagViewPanel* view) {
+    try {
+        if (view->editTimer) {
+            view->editTimer.Stop();
+            view->editTimer = nullptr;
+        }
+        if (!view->editRow) {
+            return;
+        }
+        auto row = view->editRow;
+        view->editRow = nullptr;
+        g_renaming = false;
+        view->shownSig.clear();
+        if (view->canvas) {
+            uint32_t at = 0;
+            if (view->canvas.Children().IndexOf(row, at)) {
+                view->canvas.Children().RemoveAt(at);
+            }
+            view->canvas.Margin(mux::Thickness{0, 0, 0, 0});
+        }
+    } catch (...) {
+        LogHresult(L"closing the name box of the tag list");
     }
 }
 
@@ -1498,6 +1551,8 @@ void TagViewLeave(WindowState* state) {
     view->generation++;
     view->loading = false;
     g_tagViewWindowLocal = nullptr;
+    TagViewCloseEdit(view);
+    view->shownSig.clear();
     try {
         if (view->bridge && view->shown) {
             view->bridge.Hide();
@@ -1610,7 +1665,7 @@ void TagViewTick(WindowState* state) {
             SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);  // A tab made later covers it.
         }
         unsigned every = view->ready ? 66 : 16;  // About every 4 seconds, and every second while the index is being made.
-        if (view->ticks % every == 0) {
+        if (view->ticks % every == 0 && !view->editRow) {  // A reload would take the keyboard from a name box.
             TagViewLoadNow(state);
         }
     } catch (...) {
@@ -1628,6 +1683,7 @@ void ReleaseTagView(WindowState* state) {
     g_tagViewWindowLocal = nullptr;
     view->generation++;
     TagViewRestoreTitle(view);
+    TagViewCloseEdit(view);
     try {
         if (view->bridge) {
             view->bridge.Hide();

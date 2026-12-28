@@ -24,29 +24,11 @@ std::wstring TagsSignature(std::vector<TagDef> const& list) {
     return text;
 }
 
-// The user's own order of the tags (the "My order" setting): their names, one per line, in a value of the mod's.
+// The user's own order of the tags (the "My order" setting): their names, as a list in values of the mod's.
 const wchar_t kTagsOrderValue[] = L"sidebar.tags.order";
 
 std::vector<std::wstring> TagsOrderLoad() {
-    std::vector<std::wstring> order;
-    std::vector<wchar_t> buffer(32000);
-    size_t length = Wh_GetStringValue(kTagsOrderValue, buffer.data(), buffer.size());
-    if (!length || length >= buffer.size()) {
-        return order;
-    }
-    std::wstring all(buffer.data(), length);
-    size_t start = 0;
-    while (start <= all.size()) {
-        size_t end = all.find(L'\n', start);
-        if (end == std::wstring::npos) {
-            end = all.size();
-        }
-        if (end > start) {
-            order.push_back(all.substr(start, end - start));
-        }
-        start = end + 1;
-    }
-    return order;
+    return ModListLoad(kTagsOrderValue);
 }
 
 // Every tag that is not hidden, in the order the setting asks for.
@@ -105,11 +87,7 @@ void TagsMoveTo(std::wstring const& name, size_t index) {
         names.push_back(all[i].name);
     }
     names.insert(names.begin() + std::min(at, names.size()), name);
-    std::wstring text;
-    for (auto const& n : names) {
-        text += n + L"\n";
-    }
-    Wh_SetStringValue(kTagsOrderValue, text.c_str());
+    ModListSave(kTagsOrderValue, names);
 }
 
 // Between which two rows of Tags a point of the island falls, as for Favorites.
@@ -170,15 +148,22 @@ TagRewriteResult TagsRunPass(TagRewrite const& job, std::vector<std::wstring> co
     return TagIndexRewrite(job, progress, cancel);
 }
 
-// Starts a pass on a mod thread (its progress shows at the next tick); one at a time. `removeTagAfter` takes the tag out of the
-// list when the pass went through on every file (a delete).
-bool TagsStartJob(WindowState* state, TagRewrite job, bool removeTagAfter) {
-    SidebarPanel* panel = state ? state->sidebar : nullptr;
-    if (!panel || (panel->tagJob && !panel->tagJob->finished)) {
-        return false;
+// Takes the process's one job, before the tag list is touched; null when a change is already running.
+std::shared_ptr<TagsJob> TagsReserveJob() {
+    std::lock_guard<std::mutex> lock(g_tagsJobMutex);
+    if (g_tagsJob && !g_tagsJob->finished) {
+        return nullptr;
     }
-    auto running = std::make_shared<TagsJob>();
-    panel->tagJob = running;
+    g_tagsJob = std::make_shared<TagsJob>();
+    return g_tagsJob;
+}
+
+// Runs a reserved pass on a mod thread (its progress shows at the next tick). `removeTagAfter` takes the tag out of the
+// list when the pass went through on every file (a delete).
+void TagsRunJob(WindowState* state, std::shared_ptr<TagsJob> running, TagRewrite job, bool removeTagAfter) {
+    if (state && state->sidebar) {
+        state->sidebar->tagJob = running;
+    }
     bool started = StartModThread([running, job, removeTagAfter]() {
         bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
         TagRewriteResult result = TagsRunPass(
@@ -197,9 +182,8 @@ bool TagsStartJob(WindowState* state, TagRewrite job, bool removeTagAfter) {
         running->finished = true;
     });
     if (!started) {
-        panel->tagJob.reset();
+        running->finished = true;
     }
-    return started;
 }
 
 // ---- Prompts ----
@@ -227,6 +211,29 @@ void TagsShowFlyout(mux::FrameworkElement const& anchor, muxc::Flyout const& fly
     flyout.ShowAt(anchor);
 }
 
+// Says that another change is still running. Queued: the caller is often the handler of what would lose the keyboard.
+void TagsBusyNotice(WindowState* state) {
+    if (!state || !state->queue) {
+        return;
+    }
+    state->queue.TryEnqueue([state]() {
+        if (g_unloading || StateForThisThread(false) != state || !state->sidebar || !state->sidebar->host) {
+            return;
+        }
+        try {
+            auto message = MakeText(Str(L"sidebar.tags.busy"), 13, false, false);
+            message.TextWrapping(mux::TextWrapping::Wrap);
+            message.MaxWidth(190);
+            muxc::Flyout flyout;
+            flyout.Content(message);
+            auto anchor = state->sidebar->tagsBlock.try_as<mux::FrameworkElement>();
+            TagsShowFlyout(anchor ? anchor : mux::FrameworkElement(state->sidebar->host), flyout);
+        } catch (...) {
+            LogHresult(L"the notice of a running tag change");
+        }
+    });
+}
+
 std::wstring TagsProblemOf(std::wstring const& name, std::wstring const& except) {
     if (!TagNameValid(name)) {
         return Str(L"sidebar.tags.invalid");
@@ -242,7 +249,10 @@ std::wstring TagsProblemOf(std::wstring const& name, std::wstring const& except)
 void TagsRefillLater(WindowState* state) {
     if (state && state->queue) {
         state->queue.TryEnqueue([state]() {
-            if (state->sidebar && !g_unloading) {
+            if (g_unloading || StateForThisThread(false) != state) {
+                return;
+            }
+            if (state->sidebar) {
                 SidebarFillTags(state, state->sidebar);
             }
         });
@@ -304,7 +314,7 @@ void TagsStartEdit(WindowState* state, std::wstring const& initial, int colour, 
     auto finished = std::make_shared<bool>(false);
     winrt::weak_ref<muxc::TextBox> weakBox = box;
     // mode 0: Enter. 1: the box lost the keyboard. 2: Escape.
-    auto finish = [state, finished, weakBox, accept, row](int mode) {
+    auto finish = [state, finished, weakBox, accept](int mode) {
         if (*finished) {
             return;
         }
@@ -321,6 +331,9 @@ void TagsStartEdit(WindowState* state, std::wstring const& initial, int colour, 
                     box.BorderBrush(mux::Application::Current().Resources().Lookup(winrt::box_value(L"SystemFillColorCriticalBrush")).as<mux::Media::Brush>());
                     muxc::ToolTipService::SetToolTip(box, winrt::box_value(winrt::hstring{wrong}));
                     return;
+                }
+                if (wrong == Str(L"sidebar.tags.busy")) {
+                    TagsBusyNotice(state);  // The box goes with its name: say why.
                 }
             }
         }
@@ -354,13 +367,18 @@ std::function<std::wstring(std::wstring const&)> TagsRenameAccept(WindowState* s
         if (name == oldName) {
             return std::wstring();
         }
+        auto running = TagsReserveJob();
+        if (!running) {
+            return std::wstring(Str(L"sidebar.tags.busy"));
+        }
         if (!TagListRename(oldName, name)) {
+            running->finished = true;
             return std::wstring(Str(L"sidebar.tags.invalid"));
         }
         TagRewrite job;
         job.oldName = oldName;
         job.newName = name;
-        TagsStartJob(state, job, false);
+        TagsRunJob(state, running, job, false);
         return std::wstring();
     };
 }
@@ -454,8 +472,7 @@ void TagsFillManageMenu(WindowState* state, muxc::MenuFlyout const& menu, mux::F
     add.Text(Str(L"sidebar.tags.new"));
     winrt::weak_ref<mux::FrameworkElement> weakAnchor = anchor;
     Keep(add, add.Click(winrt::auto_revoke, [state, weakAnchor](Inspectable const&, mux::RoutedEventArgs const&) {
-        auto target = weakAnchor.get();
-        if (!target) {
+        if (!weakAnchor.get()) {
             return;
         }
         TagsStartEdit(state, std::wstring(), 0, std::wstring(), [state](std::wstring const& name) {
@@ -509,8 +526,9 @@ void TagsAddToItems(std::vector<std::wstring> const& paths, std::wstring const& 
     TagListTouch(def.name);
 }
 
-// Takes the tag off every file in `paths` (the files the index lists when `paths` is null) and, when that went through on all of
-// them, out of the list. Returns what the pass did.
+#ifdef EXTRAS_VERBOSE
+// For the self-test: takes the tag off every file in `paths` (the files the index lists when `paths` is null) and, when
+// that went through on all of them, out of the list. Returns what the pass did.
 TagRewriteResult TagsDeletePass(std::wstring const& name, std::vector<std::wstring> const* paths,
                                 std::function<void(size_t, size_t)> const& progress, std::atomic<bool> const& cancel) {
     TagRewrite job;
@@ -521,22 +539,32 @@ TagRewriteResult TagsDeletePass(std::wstring const& name, std::vector<std::wstri
     }
     return result;
 }
+#endif
 
 void TagsRename(WindowState* state, std::wstring const& oldName) {
     SidebarPanel* panel = state ? state->sidebar : nullptr;
     if (!panel) {
         return;
     }
+    if (TagsJobRunning()) {
+        TagsBusyNotice(state);
+        return;
+    }
     TagsStartEdit(state, oldName, TagsDefOf(oldName).colour, oldName, TagsRenameAccept(state, oldName));
 }
 
 void TagsRecolour(WindowState* state, std::wstring const& name, int colour) {
+    auto running = TagsReserveJob();
+    if (!running) {
+        TagsBusyNotice(state);
+        return;
+    }
     TagListRecolor(name, colour);
     TagRewrite job;
     job.oldName = name;
     job.newName = name;
     job.newColour = colour;
-    TagsStartJob(state, job, false);
+    TagsRunJob(state, running, job, false);
     TagsRefillLater(state);
 }
 
@@ -570,7 +598,12 @@ void TagsDelete(WindowState* state, std::wstring const& name) {
         TagsClosePrompt();
         TagRewrite job;
         job.oldName = name;
-        TagsStartJob(state, job, true);
+        auto running = TagsReserveJob();
+        if (!running) {
+            TagsBusyNotice(state);
+            return;
+        }
+        TagsRunJob(state, running, job, true);
     }));
     Keep(no, no.Click(winrt::auto_revoke, [](Inspectable const&, mux::RoutedEventArgs const&) { TagsClosePrompt(); }));
     TagsShowFlyout(TagsAnchorFor(panel, name), flyout);
@@ -794,8 +827,11 @@ void SidebarKeyDown(WindowState* state, mux::Input::KeyRoutedEventArgs const& ar
     // After the rows are made again the row that moved has the keyboard again.
     auto refill = [state, key](bool favorites) {
         state->queue.TryEnqueue([state, key, favorites]() {
+            if (g_unloading || StateForThisThread(false) != state) {
+                return;
+            }
             SidebarPanel* now = state->sidebar;
-            if (!now || g_unloading) {
+            if (!now) {
                 return;
             }
             if (favorites) {
@@ -892,6 +928,9 @@ void TagsTick(WindowState* state, SidebarPanel* panel) {
     if (!panel->tagProgress) {
         return;
     }
+    if (auto current = TagsJobCurrent(); current && !current->finished) {
+        panel->tagJob = current;  // Started by another window, or by the sidebar this one replaced.
+    }
     auto job = panel->tagJob;
     if (!job) {
         panel->tagProgress.Visibility(mux::Visibility::Collapsed);
@@ -955,8 +994,8 @@ muxc::Grid SidebarTagsProgress(WindowState* state, SidebarPanel* panel) {
     mux::Automation::AutomationProperties::SetName(stop, Str(L"sidebar.tags.stop"));
     muxc::Grid::SetColumn(stop, 1);
     Keep(stop, stop.Click(winrt::auto_revoke, [state](Inspectable const&, mux::RoutedEventArgs const&) {
-        if (state->sidebar && state->sidebar->tagJob) {
-            state->sidebar->tagJob->cancel = true;
+        if (auto job = TagsJobCurrent()) {
+            job->cancel = true;
         }
     }));
     progress.Children().Append(stop);

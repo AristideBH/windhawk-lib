@@ -1,11 +1,11 @@
 // Sidebar: the user's list of tags. A tag here is a name and a palette colour, with whether the sidebar shows it
-// and when it was last added to a file. The list is kept as one Windhawk value; the labels themselves stay in the
-// NTFS streams of the files (03a-labels-store.cpp). A tag is told apart by its name, in any case.
+// and when it was last added to a file. The list is kept in a file of the mod's storage folder, one per user; the
+// labels themselves stay in the NTFS streams of the files (03a-labels-store.cpp). A tag is told apart by its name, in any case.
 //
 // The operations that change a list take the list, so the self-test can run them on a list of its own. The
 // functions without "In", "To" or "From" in their name act on the saved list and write it.
 //
-// The text of the value: a first line "v1", then one line per tag: a colour digit, a tab, 0 or 1 for hidden, a
+// The text of the file: a first line "v1", then one line per tag: a colour digit, a tab, 0 or 1 for hidden, a
 // tab, the last-use time (a decimal number), a tab, and the name written with the escapes of the label streams.
 
 struct TagDef {
@@ -16,6 +16,104 @@ struct TagDef {
 };
 
 constexpr size_t kTagListMax = 500;
+
+namespace {
+
+// The SID of the user of this process, or a name made of letters, digits and "_" when it cannot be read.
+std::wstring ModUserId() {
+    std::wstring id;
+    HANDLE token = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        DWORD bytes = 0;
+        GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+        std::vector<BYTE> buffer(bytes);
+        wchar_t* text = nullptr;
+        if (bytes && GetTokenInformation(token, TokenUser, buffer.data(), bytes, &bytes) &&
+            ConvertSidToStringSidW(((TOKEN_USER*)buffer.data())->User.Sid, &text) && text) {
+            id = text;
+            LocalFree(text);
+        }
+        CloseHandle(token);
+    }
+    if (id.empty()) {
+        wchar_t name[257];
+        DWORD length = GetEnvironmentVariableW(L"USERNAME", name, ARRAYSIZE(name));
+        id = length && length < ARRAYSIZE(name) ? name : L"user";
+        for (wchar_t& c : id) {
+            if (!iswalnum(c)) {
+                c = L'_';
+            }
+        }
+    }
+    return id;
+}
+
+}  // namespace
+
+// The mod's storage folder (Windhawk makes it when it is asked for); empty when there is none.
+std::wstring const& ModStorageDir() {
+    [[clang::no_destroy]] static const std::wstring dir = [] {
+        wchar_t buffer[1024];
+        size_t length = Wh_GetModStoragePath(buffer, ARRAYSIZE(buffer));
+        return std::wstring(buffer, length);
+    }();
+    return dir;
+}
+
+// <storage>\<stem>-<user><extension>: the storage folder is shared by every user of the computer.
+std::wstring ModStorageFile(const wchar_t* stem, const wchar_t* extension) {
+    [[clang::no_destroy]] static const std::wstring user = ModUserId();
+    std::wstring const& dir = ModStorageDir();
+    return dir.empty() ? std::wstring() : dir + L"\\" + stem + L"-" + user + extension;
+}
+
+// A list of strings kept as <name>.count and <name>.0, <name>.1... A portable Windhawk keeps values in an INI file, which
+// has no room for line breaks. The single newline-joined value of earlier versions is read while there is no count.
+std::vector<std::wstring> ModListLoad(const wchar_t* name) {
+    std::vector<std::wstring> items;
+    std::wstring base = name;
+    std::vector<wchar_t> buffer(32768);
+    int count = Wh_GetIntValue((base + L".count").c_str(), -1);
+    if (count >= 0) {
+        for (int i = 0; i < std::min(count, 10000); i++) {
+            size_t length = Wh_GetStringValue((base + L"." + std::to_wstring(i)).c_str(), buffer.data(), buffer.size());
+            if (length && length < buffer.size()) {
+                items.emplace_back(buffer.data(), length);
+            }
+        }
+        return items;
+    }
+    size_t length = Wh_GetStringValue(name, buffer.data(), buffer.size());
+    if (!length || length >= buffer.size()) {
+        return items;
+    }
+    std::wstring all(buffer.data(), length);
+    size_t start = 0;
+    while (start <= all.size()) {
+        size_t end = all.find(L'\n', start);
+        if (end == std::wstring::npos) {
+            end = all.size();
+        }
+        if (end > start) {
+            items.push_back(all.substr(start, end - start));
+        }
+        start = end + 1;
+    }
+    return items;
+}
+
+void ModListSave(const wchar_t* name, std::vector<std::wstring> const& items) {
+    std::wstring base = name;
+    int before = Wh_GetIntValue((base + L".count").c_str(), 0);
+    for (size_t i = 0; i < items.size(); i++) {
+        Wh_SetStringValue((base + L"." + std::to_wstring(i)).c_str(), items[i].c_str());
+    }
+    Wh_SetIntValue((base + L".count").c_str(), (int)items.size());
+    for (int i = (int)items.size(); i < std::min(before, 10000); i++) {
+        Wh_DeleteValue((base + L"." + std::to_wstring(i)).c_str());
+    }
+    Wh_DeleteValue(name);
+}
 
 namespace {
 
@@ -244,8 +342,62 @@ bool TagListParse(std::wstring const& text, std::vector<TagDef>* out) {
 
 namespace {
 
-void TagListSaveLocked() {
-    Wh_SetStringValue(L"tagList", TagListSerialize(g_tagList).c_str());
+bool g_tagListWritable = false;  // False when the file is there but could not be read: do not write over it.
+
+// Writes the list to a file of its own, then puts it in the place of the saved one. The temporary file carries the process
+// id: several Explorer processes may save at the same moment.
+bool TagListSaveLocked() {
+    std::wstring path = ModStorageFile(L"taglist", L".txt");
+    if (path.empty() || !g_tagListWritable) {
+        return false;
+    }
+    std::wstring text = TagListSerialize(g_tagList);
+    int bytes = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), (int)text.size(), nullptr, 0, nullptr, nullptr);
+    std::string utf8((size_t)bytes, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), (int)text.size(), utf8.data(), bytes, nullptr, nullptr);
+    std::wstring temp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
+    HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    DWORD written = 0;
+    bool ok = WriteFile(file, utf8.data(), (DWORD)utf8.size(), &written, nullptr) && written == utf8.size();
+    CloseHandle(file);
+    for (int attempt = 0; ok && attempt < 5; attempt++) {
+        if (MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            return true;
+        }
+        Sleep(5);  // Another process is reading the file.
+    }
+    DeleteFileW(temp.c_str());
+    return false;
+}
+
+// False when the file could not be read; `missing` says it is not there.
+bool TagListReadFile(std::wstring const& path, std::wstring* text, bool* missing) {
+    *missing = false;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        *missing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+        return false;
+    }
+    LARGE_INTEGER size{};
+    bool ok = GetFileSizeEx(file, &size) && size.QuadPart >= 0 && size.QuadPart < (1 << 20);
+    std::string raw(ok ? (size_t)size.QuadPart : 0, '\0');
+    DWORD read = 0;
+    ok = ok && (raw.empty() || (ReadFile(file, raw.data(), (DWORD)raw.size(), &read, nullptr) && read == raw.size()));
+    CloseHandle(file);
+    if (!ok) {
+        return false;
+    }
+    int wide = raw.empty() ? 0 : MultiByteToWideChar(CP_UTF8, 0, raw.data(), (int)raw.size(), nullptr, 0);
+    text->assign((size_t)wide, L'\0');
+    if (wide) {
+        MultiByteToWideChar(CP_UTF8, 0, raw.data(), (int)raw.size(), text->data(), wide);
+    }
+    return true;
 }
 
 ULONGLONG TagListNow() {
@@ -257,14 +409,30 @@ ULONGLONG TagListNow() {
     return value.QuadPart;
 }
 
-// The value is read at every call, not once: several Explorer processes load the mod, each one writes the whole list, and a copy
+// The file is read at every call, not once: several Explorer processes load the mod, each one writes the whole list, and a copy
 // that was read once would write over what another process changed since (and its sidebar would never show a new tag).
 void TagListLoadLocked() {
-    static std::vector<wchar_t> buffer(60000);  // Under g_tagListMutex.
-    size_t length = Wh_GetStringValue(L"tagList", buffer.data(), buffer.size());
+    g_tagListWritable = false;
+    std::wstring path = ModStorageFile(L"taglist", L".txt");
+    std::wstring text;
+    bool missing = false;
     std::vector<TagDef> loaded;
-    if (length && length < buffer.size() && TagListParse(std::wstring(buffer.data(), length), &loaded)) {
-        g_tagList = std::move(loaded);
+    if (!path.empty() && TagListReadFile(path, &text, &missing)) {
+        g_tagListWritable = true;
+        if (TagListParse(text, &loaded)) {
+            g_tagList = std::move(loaded);
+        }
+    } else if (missing) {
+        // The list of earlier versions was a Windhawk value: it moves to the file, then the value goes.
+        g_tagListWritable = true;
+        std::vector<wchar_t> buffer(60000);
+        size_t length = Wh_GetStringValue(L"tagList", buffer.data(), buffer.size());
+        if (length && length < buffer.size() && TagListParse(std::wstring(buffer.data(), length), &loaded)) {
+            g_tagList = std::move(loaded);
+            if (TagListSaveLocked()) {
+                Wh_DeleteValue(L"tagList");
+            }
+        }
     }
     if (g_tagListLoaded) {
         return;
@@ -291,14 +459,14 @@ void TagListLoadLocked() {
                     CloseHandle(backup);
                 }
                 g_tagList.clear();
-                Wh_DeleteValue(L"tagList");
+                TagListSaveLocked();
                 Wh_Log(L"TAGS the tag list was reset (copy in taglist.backup.txt)");
             }
         }
     }
 #endif
     // Once: the recent tags the first builds stored on their own become part of the list.
-    if (Wh_GetIntValue(L"tagList.legacyImported", 0) == 0) {
+    if (g_tagListWritable && Wh_GetIntValue(L"tagList.legacyImported", 0) == 0) {
         TagListImportInto(g_tagList, LabelsRecentLegacyTake(), TagListNow());
         TagListSaveLocked();
         Wh_SetIntValue(L"tagList.legacyImported", 1);
@@ -371,6 +539,22 @@ bool TagListEnsure(std::wstring const& name, int colour) {
         TagListSaveLocked();
     }
     return changed;
+}
+
+// The names the index found, with their colours: one load, and one save only when one of them was new.
+void TagListEnsureBatch(std::map<std::wstring, int> const& names) {
+    if (names.empty()) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_tagListMutex);
+    TagListLoadLocked();
+    bool changed = false;
+    for (auto const& [name, colour] : names) {
+        changed = TagListEnsureIn(g_tagList, name, colour) || changed;
+    }
+    if (changed) {
+        TagListSaveLocked();
+    }
 }
 
 std::vector<TagDef> TagListRecent(int count) {

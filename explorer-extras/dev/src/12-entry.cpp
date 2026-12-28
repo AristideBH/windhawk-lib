@@ -39,7 +39,20 @@ HMODULE WINAPI LoadLibraryExW_Hook(LPCWSTR name, HANDLE file, DWORD flags) {
 // What the settings that need a rebuild added up to when they were last read.
 unsigned long long g_rebuildSignature = 0;
 
+// Everything a sidebar is made from: when it changes, the sidebars are made again.
+auto SidebarSettingsNow() {
+    std::wstring colours;  // The tags' menus hold the colour names.
+    for (int i = 0; i < 8; i++) {
+        colours += LabelsColourName(i) + L'\n';
+    }
+    return std::make_tuple(g_sidebar.load(), g_sidebarRecentTags.load(), g_sidebarHeaderHover.load(), g_sidebarTagsSort.load(),
+                           g_sidebarKeyboard.load(), g_sidebarShortcut.load(), g_sidebarTagCounts.load(), g_sidebarDriveSpace.load(),
+                           g_sidebarDriveEject.load(), g_sidebarDrivesCollapsible.load(), g_sidebarDrivesFlat.load(),
+                           g_sidebarBackground.load(), g_sidebarRoot.load(), colours);
+}
+
 void LoadSettings() {
+    auto sidebarBefore = SidebarSettingsNow();
     g_enabled = SettingBool(L"enabled");
     g_restore = SettingBool(L"restoreOnOpen");
     g_focusRect = SettingBool(L"focusRect");
@@ -107,7 +120,9 @@ void LoadSettings() {
 #endif
     g_sidebarDrivesCollapsible = SettingBool(L"sidebarDrivesCollapsible");
     g_sidebarDrivesFlat = SettingBool(L"sidebarDrivesFlat");
-    g_sidebarSettingsVersion++;
+    if (SidebarSettingsNow() != sidebarBefore) {
+        g_sidebarSettingsVersion++;
+    }
     g_previewRedirect = SettingBool(L"previewRedirect");
     g_paneAnim = SettingBool(L"paneAnimation");
     g_panePreview = SettingBool(L"livePreview");

@@ -63,6 +63,8 @@ A sidebar in place of Explorer's navigation pane, off until you turn on **Replac
 - **Favorites, Locations, Tags.** Pinned folders, Home, This PC with its drives and devices, and your labels as tags.
 - **Pin by drop, reorder by drag.** Drop a folder to pin it, drop files on a tag to label them, drag rows to reorder.
 - **Tag lists.** A tag opens every file that has it, across your local drives, in a sortable list. Rename, recolour or delete a tag everywhere at once.
+- **Favorites are Quick access.** Sidebar Favorites are Explorer's own Quick access pins: a pin added or removed in the sidebar stays that way after the mod is disabled or removed.
+- **Background indexing.** With the sidebar on and **Show labels** enabled, the local fixed drives are indexed in the background to list the files of each tag.
 - **Options.** File counts, free space and an eject button on drives, keyboard use.
 
 More in [`docs/sidebar.md`](docs/sidebar.md).
@@ -88,7 +90,7 @@ The mod's page in Windhawk has a group per feature, and the first setting of eac
 ## Good to know
 
 - **Labels stay in your files.** Labels are off by default, because they are the one part of the mod that changes files: turn on **Show labels** to use them. They are written into the files themselves (an NTFS stream), so they stay there after the mod is disabled or uninstalled, and also on a network share that supports named streams. To take them off, use **Clear tags** (in the pane or the right-click menu) while the mod is still running.
-- **Removing the mod** leaves Explorer as it was, apart from those labels.
+- **Removing the mod** leaves Explorer as it was, apart from those labels and your Quick access pins.
 - **Works with QuickLook.** Explorer's own view follows the active column, so [QuickLook](https://github.com/QL-Win/QuickLook) previews the selected item as it does anywhere else.
 - **Tested** daily on Windows 11 24H2 (build 26100) on ARM64, in French and English. x86-64 was tested up to version 0.55.
 - **Built with AI assistance** (Claude Code) under the author's direction, and tested by hand. It has not had an independent code audit, so please report anything odd.

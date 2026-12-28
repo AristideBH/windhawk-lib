@@ -151,6 +151,7 @@ std::vector<FavoriteEntry> FavoritesLoad() {
     return list;
 }
 
+#ifdef EXTRAS_VERBOSE
 std::vector<std::wstring> FavoritesList() {
     std::vector<std::wstring> paths;
     for (auto const& entry : FavoritesLoad()) {
@@ -158,6 +159,7 @@ std::vector<std::wstring> FavoritesList() {
     }
     return paths;
 }
+#endif
 
 bool FavoritesPin(std::wstring const& folderPath) {
     IShellItem* item = nullptr;
@@ -205,9 +207,15 @@ void FavoritesRefreshIfDirty() {
             CoUninitialize();
         }
         std::lock_guard<std::mutex> lock(g_favMutex);
-        g_favoritesCache = std::move(list);
+        bool same = std::equal(list.begin(), list.end(), g_favoritesCache.begin(), g_favoritesCache.end(),
+                               [](FavoriteEntry const& a, FavoriteEntry const& b) {
+                                   return a.path == b.path && a.name == b.name && a.exists == b.exists;
+                               });
         g_favoritesRunning = false;
-        g_favoritesVersion++;
+        if (!same) {  // The rows are made again only when the list changed.
+            g_favoritesCache = std::move(list);
+            g_favoritesVersion++;
+        }
     });
     if (!started) {
         std::lock_guard<std::mutex> lock(g_favMutex);
@@ -238,11 +246,10 @@ void FavoritesPinLater(std::vector<std::wstring> paths, bool pin) {
 
 // One thread per process watches the store of the pins, and marks the list stale when its write time changes.
 void FavoritesWatchStart() {
-    static bool started = false;
-    if (started) {
+    static std::atomic<bool> started{false};  // Every window's thread comes here.
+    if (started.exchange(true)) {
         return;
     }
-    started = true;
     StartModThread([]() {
         wchar_t* appData = nullptr;
         if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData)) || !appData) {
@@ -282,30 +289,12 @@ void FavoritesInsertPoint(SidebarPanel* panel, winrt::Windows::Foundation::Point
 void SidebarShowInsertLine(SidebarPanel* panel, float lineY);
 
 // The order of the list is the mod's own: the shell keeps pins in the order they were made and has no way to move one, so the
-// order the user gave in the sidebar is kept as a setting (paths, one per line). A pin that is not in it comes after the others,
+// order the user gave in the sidebar is kept as a list of paths in values of the mod's. A pin that is not in it comes after the others,
 // in the shell's order.
 const wchar_t kFavoritesOrderValue[] = L"sidebar.favorites.order";
 
 std::vector<std::wstring> FavoritesOrderLoad() {
-    std::vector<std::wstring> order;
-    std::vector<wchar_t> buffer(32000);
-    size_t length = Wh_GetStringValue(kFavoritesOrderValue, buffer.data(), buffer.size());
-    if (!length || length >= buffer.size()) {
-        return order;
-    }
-    std::wstring all(buffer.data(), length);
-    size_t start = 0;
-    while (start <= all.size()) {
-        size_t end = all.find(L'\n', start);
-        if (end == std::wstring::npos) {
-            end = all.size();
-        }
-        if (end > start) {
-            order.push_back(all.substr(start, end - start));
-        }
-        start = end + 1;
-    }
-    return order;
+    return ModListLoad(kFavoritesOrderValue);
 }
 
 void FavoritesApplyOrder(std::vector<FavoriteEntry>& list) {
@@ -364,11 +353,7 @@ void FavoritesPlace(SidebarPanel* panel, std::vector<std::wstring> const& moving
         }
     }
     order.insert(order.end(), rest.begin() + at, rest.end());
-    std::wstring text;
-    for (auto const& path : order) {
-        text += path + L"\n";
-    }
-    Wh_SetStringValue(kFavoritesOrderValue, text.c_str());
+    ModListSave(kFavoritesOrderValue, order);
 }
 }
 
@@ -447,7 +432,11 @@ void SidebarFillFavorites(WindowState* state, SidebarPanel* panel) {
         // The shell's menu of the folder, with "Unpin from sidebar" (the shell's own unpin verbs are left out). A folder that is gone
         // has only that.
         if (pidl) {
-            Keep(row.button, row.button.RightTapped(winrt::auto_revoke, [state, panel, button = row.button, pidl, path](Inspectable const&, mux::Input::RightTappedRoutedEventArgs const& args) {
+            Keep(row.button, row.button.RightTapped(winrt::auto_revoke, [state, pidl, path](Inspectable const& sender, mux::Input::RightTappedRoutedEventArgs const& args) {
+                auto button = sender.try_as<muxc::Button>();  // Not captured: the button would hold itself.
+                if (!button) {
+                    return;
+                }
                 std::vector<MenuItemSet::Extra> extras;
                 MenuItemSet::Extra unpin;
                 unpin.text = Str(L"sidebar.unpin");
@@ -761,6 +750,10 @@ struct SidebarDropTarget : IDropTarget {
                 popup.Child(ghost);
                 popup.IsOpen(true);
                 panel->ghostPopup = popup;
+            }
+            if (!panel->ghostPopup) {
+                state->overlay = saved;  // The label of another drag, not in a popup of ours.
+                return;
             }
             HWND window = (HWND)panel->bridge.WindowId().Value;
             POINT client = {pt.x, pt.y};

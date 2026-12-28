@@ -39,6 +39,21 @@ struct TagsJob {
     std::atomic<bool> finished{false};
 };
 
+// One change at a time for the whole process: the files and the tag list are shared by every window. It goes on when a
+// sidebar is made again or closed, and stops when the mod unloads (or on the user's Stop).
+std::mutex g_tagsJobMutex;
+[[clang::no_destroy]] std::shared_ptr<TagsJob> g_tagsJob;  // The running one, or the last. Under g_tagsJobMutex.
+
+std::shared_ptr<TagsJob> TagsJobCurrent() {
+    std::lock_guard<std::mutex> lock(g_tagsJobMutex);
+    return g_tagsJob;
+}
+
+bool TagsJobRunning() {
+    auto job = TagsJobCurrent();
+    return job && !job->finished;
+}
+
 struct SidebarPanel {
     mux::Hosting::DesktopWindowXamlSource source{nullptr};
     winrt::Microsoft::UI::Content::DesktopChildSiteBridge bridge{nullptr};
@@ -48,7 +63,6 @@ struct SidebarPanel {
     HWND pane = nullptr;      // The visible native pane the island sits on.
     RECT rect{};              // Where the island is, in the window's client coordinates.
     int passWidth = 0;        // The strip at its right edge over Explorer's own splitter (pixels).
-    LONG splitX = 0;          // Where that splitter starts, in screen pixels.
     bool uncovered = false;   // A drag on the splitter: the island leaves it free while it lasts, so Explorer resizes.
     ULONGLONG touchUncoverUntil = 0;  // After a touch or pen press on the grip: the splitter stays free until then, for the next touch.
     LONG coverLogged = -1;    // The left cover's width last written to the log.
@@ -56,6 +70,8 @@ struct SidebarPanel {
     muxc::Border grip{nullptr};  // The strip over Explorer's splitter, with the resize cursor.
     bool shown = false;
     bool built = false;
+    bool buildFailed = false;  // SidebarBuild threw: it is not tried again at every tick.
+    std::shared_ptr<std::atomic<bool>> driveSpaceBusy = std::make_shared<std::atomic<bool>>(false);  // A thread asks the drives.
     int tickMs = 60;
     unsigned ticks = 0;
     ULONGLONG iconSide = 0;   // The icon size (pixels) the rows asked for.
@@ -91,7 +107,7 @@ struct SidebarPanel {
     std::wstring tagSig;  // The tags the rows were made from (names and colours, in order): the rows are made again when it changes.
     muxc::Grid tagProgress{nullptr};  // The line under the Tags header that shows a running change (a bar and a cancel button).
     muxc::ProgressBar tagBar{nullptr};
-    std::shared_ptr<TagsJob> tagJob;
+    std::shared_ptr<TagsJob> tagJob;  // The change whose progress this sidebar shows.
     // The Locations section: the entries shown, the rows that mark the selected one, the menu of the header.
     std::vector<LocationEntry> locations;
     struct Mark {
@@ -246,9 +262,10 @@ muxc::Button SidebarNewButton(const wchar_t* automationId, double height, const 
 muxc::Button SidebarNewButtonWith(const wchar_t* automationId, double height, const wchar_t* padding, const wchar_t* templateMarkup) {
     std::wstring markup = std::wstring(L"<Button ") + kXamlNs + L" Height='" + std::to_wstring(height) +
                           L"' Padding='" + padding + L"' BorderThickness='0' Background='Transparent' "
-                          L"HorizontalAlignment='Stretch' HorizontalContentAlignment='Stretch' UseSystemFocusVisuals='True' "
-                          L"AutomationProperties.AutomationId='" + automationId + L"'/>";
+                          L"HorizontalAlignment='Stretch' HorizontalContentAlignment='Stretch' UseSystemFocusVisuals='True'/>";
     auto button = LoadXaml(markup).as<muxc::Button>();
+    // Not in the markup: the id can hold a path, and a quote or an ampersand in it would break the XAML.
+    mux::Automation::AutomationProperties::SetAutomationId(button, automationId);
     button.Template(LoadXaml(templateMarkup).as<muxc::ControlTemplate>());
     return button;
 }
@@ -570,8 +587,8 @@ void SidebarAttachReorder(WindowState* state, muxc::Button const& button,
             float line = -1;
             where(at, &index, &line);
             if (state->queue) {
-                state->queue.TryEnqueue([drop, index]() {
-                    if (!g_unloading) {
+                state->queue.TryEnqueue([state, drop, index]() {
+                    if (!(g_unloading || StateForThisThread(false) != state)) {
                         drop(index);
                     }
                 });
@@ -582,7 +599,10 @@ void SidebarAttachReorder(WindowState* state, muxc::Button const& button,
     // capture is judged after it: if the drag is still going then, it was cancelled, else the release dropped it.
     mux::Input::PointerEventHandler lost([state, drag, finish](Inspectable const&, mux::Input::PointerRoutedEventArgs const&) {
         if (state->queue) {
-            state->queue.TryEnqueue([drag, finish]() {
+            state->queue.TryEnqueue([state, drag, finish]() {
+                if (g_unloading || StateForThisThread(false) != state) {
+                    return;
+                }
                 if (drag->active) {
                     finish(false, winrt::Windows::Foundation::Point{}, nullptr);
                 }
@@ -810,6 +830,7 @@ void SidebarBuild(WindowState* state, SidebarPanel* panel) {
         const wchar_t* key;
         const wchar_t* title;
     };
+    panel->sections.clear();
     for (Spec spec : {Spec{L"favorites", L"sidebar.favorites"}, Spec{L"locations", L"sidebar.locations"}, Spec{L"tags", L"sidebar.tags"}}) {
         panel->sections.emplace_back();
         auto& section = panel->sections.back();
@@ -960,7 +981,6 @@ bool SidebarPaneRect(WindowState* state, SidebarPanel* panel, RECT* rect) {
     if (fileArea && GetWindowRect(fileArea, &view) && view.left > rect->right && view.left - rect->right <= 24 &&
         view.top < rect->bottom && view.bottom > rect->top) {
         panel->passWidth = view.left - rect->right;
-        panel->splitX = rect->right;
         rect->right = view.left;
     }
     // The same on the left: Explorer leaves a margin between the tab's edge and the tree.
@@ -1111,7 +1131,7 @@ void SidebarTick() {
             }
             return;
         }
-        bool busy = panel->uncovered || !panel->built || panel->tagJob;
+        bool busy = panel->uncovered || (!panel->built && !panel->buildFailed) || panel->tagJob;
         RetimeTick(panel->timer, &panel->tickMs, TickIntervalMs(state->topLevel, busy));
         if (!g_sidebar) {
             if (panel->shown && panel->bridge) {
@@ -1142,7 +1162,12 @@ void SidebarTick() {
                                  &panel->bgMode, &panel->bgDark, &panel->bgFallback, &panel->bgFailedList);
         }
         if (!panel->built) {
+            if (panel->buildFailed) {
+                return;
+            }
+            panel->buildFailed = true;  // Stays so if it throws.
             SidebarBuild(state, panel);
+            panel->buildFailed = false;
         }
         RECT r{};
         if (!SidebarPaneRect(state, panel, &r)) {
@@ -1242,6 +1267,11 @@ void ReleaseSidebar(WindowState* state) {
     if (!panel) {
         return;
     }
+    try {
+        SidebarRevokeDrop(panel);  // While the window still has its sidebar: the drag's label is taken down through it.
+    } catch (...) {
+        LogHresult(L"revoking the sidebar's drop target");
+    }
     state->sidebar = nullptr;
     g_sidebarWindowLocal = nullptr;
     ReleaseTagView(state);
@@ -1260,7 +1290,6 @@ void ReleaseSidebar(WindowState* state) {
         panel->sections.clear();
         panel->grip = nullptr;
         panel->tagRows.clear();
-        SidebarRevokeDrop(panel);
         panel->locationMarks.clear();
         panel->favBlock = nullptr;
         panel->favHighlight = nullptr;
@@ -1271,10 +1300,6 @@ void ReleaseSidebar(WindowState* state) {
         panel->ghostPopup = nullptr;
         panel->tagProgress = nullptr;
         panel->tagBar = nullptr;
-        if (panel->tagJob) {
-            panel->tagJob->cancel = true;
-            panel->tagJob.reset();
-        }
         TagsReleaseThreadObjects();
         panel->pill = nullptr;
         panel->pillHost = nullptr;
@@ -1323,9 +1348,6 @@ void AbandonSidebar(WindowState* state) {
     (void)winrt::detach_abi(panel->ghostPopup);
     (void)winrt::detach_abi(panel->tagProgress);
     (void)winrt::detach_abi(panel->tagBar);
-    if (panel->tagJob) {
-        panel->tagJob->cancel = true;
-    }
     (void)winrt::detach_abi(panel->pill);
     (void)winrt::detach_abi(panel->pillHost);
     (void)winrt::detach_abi(panel->locationsMenu);

@@ -5,6 +5,7 @@
 #include <commctrl.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
+#include <sddl.h>
 #include <oleauto.h>
 
 #undef GetCurrentTime
@@ -25,9 +26,11 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
