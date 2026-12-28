@@ -60,32 +60,43 @@ std::wstring const& ModStorageDir() {
     return dir;
 }
 
-// <storage>\<stem>-<user><extension>: the storage folder is shared by every user of the computer.
-std::wstring ModStorageFile(const wchar_t* stem, const wchar_t* extension) {
+// The user's SID (see ModUserId), read once.
+std::wstring const& ModUser() {
     [[clang::no_destroy]] static const std::wstring user = ModUserId();
-    std::wstring const& dir = ModStorageDir();
-    return dir.empty() ? std::wstring() : dir + L"\\" + stem + L"-" + user + extension;
+    return user;
 }
 
-// A list of strings kept as <name>.count and <name>.0, <name>.1... A portable Windhawk keeps values in an INI file, which
-// has no room for line breaks. The single newline-joined value of earlier versions is read while there is no count.
-std::vector<std::wstring> ModListLoad(const wchar_t* name) {
-    std::vector<std::wstring> items;
-    std::wstring base = name;
+// <storage>\<stem>-<user><extension>: the storage folder is shared by every user of the computer.
+std::wstring ModStorageFile(const wchar_t* stem, const wchar_t* extension) {
+    std::wstring const& dir = ModStorageDir();
+    return dir.empty() ? std::wstring() : dir + L"\\" + stem + L"-" + ModUser() + extension;
+}
+
+// The name of a value of this user's: Windhawk's values are shared by every user of the computer. What earlier versions
+// wrote under the plain name is still read while this user has no value of their own.
+std::wstring ModUserValue(std::wstring const& name) {
+    return name + L"." + ModUser();
+}
+
+namespace {
+
+// False when there is nothing under the name. A list is <name>.count and <name>.0, <name>.1... (a portable Windhawk keeps
+// values in an INI file, which has no room for line breaks), or the single newline-joined value of earlier versions.
+bool ModListRead(std::wstring const& name, std::vector<std::wstring>* items) {
     std::vector<wchar_t> buffer(32768);
-    int count = Wh_GetIntValue((base + L".count").c_str(), -1);
+    int count = Wh_GetIntValue((name + L".count").c_str(), -1);
     if (count >= 0) {
         for (int i = 0; i < std::min(count, 10000); i++) {
-            size_t length = Wh_GetStringValue((base + L"." + std::to_wstring(i)).c_str(), buffer.data(), buffer.size());
+            size_t length = Wh_GetStringValue((name + L"." + std::to_wstring(i)).c_str(), buffer.data(), buffer.size());
             if (length && length < buffer.size()) {
-                items.emplace_back(buffer.data(), length);
+                items->emplace_back(buffer.data(), length);
             }
         }
-        return items;
+        return true;
     }
-    size_t length = Wh_GetStringValue(name, buffer.data(), buffer.size());
+    size_t length = Wh_GetStringValue(name.c_str(), buffer.data(), buffer.size());
     if (!length || length >= buffer.size()) {
-        return items;
+        return false;
     }
     std::wstring all(buffer.data(), length);
     size_t start = 0;
@@ -95,15 +106,36 @@ std::vector<std::wstring> ModListLoad(const wchar_t* name) {
             end = all.size();
         }
         if (end > start) {
-            items.push_back(all.substr(start, end - start));
+            items->push_back(all.substr(start, end - start));
         }
         start = end + 1;
     }
+    return true;
+}
+
+// The lists already read, by name: the sidebar asks for them again and again.
+std::mutex g_modListMutex;
+[[clang::no_destroy]] std::map<std::wstring, std::vector<std::wstring>> g_modLists;
+
+}  // namespace
+
+std::vector<std::wstring> ModListLoad(const wchar_t* name) {
+    std::lock_guard<std::mutex> lock(g_modListMutex);
+    auto found = g_modLists.find(name);
+    if (found != g_modLists.end()) {
+        return found->second;
+    }
+    std::vector<std::wstring> items;
+    if (!ModListRead(ModUserValue(name), &items)) {
+        ModListRead(name, &items);
+    }
+    g_modLists[name] = items;
     return items;
 }
 
 void ModListSave(const wchar_t* name, std::vector<std::wstring> const& items) {
-    std::wstring base = name;
+    std::lock_guard<std::mutex> lock(g_modListMutex);
+    std::wstring base = ModUserValue(name);
     int before = Wh_GetIntValue((base + L".count").c_str(), 0);
     for (size_t i = 0; i < items.size(); i++) {
         Wh_SetStringValue((base + L"." + std::to_wstring(i)).c_str(), items[i].c_str());
@@ -112,7 +144,7 @@ void ModListSave(const wchar_t* name, std::vector<std::wstring> const& items) {
     for (int i = (int)items.size(); i < std::min(before, 10000); i++) {
         Wh_DeleteValue((base + L"." + std::to_wstring(i)).c_str());
     }
-    Wh_DeleteValue(name);
+    g_modLists[name] = items;
 }
 
 namespace {
@@ -120,6 +152,7 @@ namespace {
 std::mutex g_tagListMutex;
 std::vector<TagDef> g_tagList;
 bool g_tagListLoaded = false;
+ULONGLONG g_tagListStamp = 0;  // The write time of the file as it was last read or written; 0: read it.
 
 std::wstring TagTrim(std::wstring const& name) {
     size_t first = name.find_first_not_of(L' ');
@@ -344,6 +377,15 @@ namespace {
 
 bool g_tagListWritable = false;  // False when the file is there but could not be read: do not write over it.
 
+// The write time of a file; 0 when it cannot be read.
+ULONGLONG TagListFileStamp(std::wstring const& path) {
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info)) {
+        return 0;
+    }
+    return ((ULONGLONG)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
+}
+
 // Writes the list to a file of its own, then puts it in the place of the saved one. The temporary file carries the process
 // id: several Explorer processes may save at the same moment.
 bool TagListSaveLocked() {
@@ -363,13 +405,16 @@ bool TagListSaveLocked() {
     DWORD written = 0;
     bool ok = WriteFile(file, utf8.data(), (DWORD)utf8.size(), &written, nullptr) && written == utf8.size();
     CloseHandle(file);
+    ULONGLONG stamp = TagListFileStamp(temp);  // Before the move: after it, another process may already have written.
     for (int attempt = 0; ok && attempt < 5; attempt++) {
         if (MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            g_tagListStamp = stamp;
             return true;
         }
         Sleep(5);  // Another process is reading the file.
     }
     DeleteFileW(temp.c_str());
+    g_tagListStamp = 0;  // The list held is not what the file has: read it again.
     return false;
 }
 
@@ -409,7 +454,8 @@ ULONGLONG TagListNow() {
     return value.QuadPart;
 }
 
-// The file is read at every call, not once: several Explorer processes load the mod, each one writes the whole list, and a copy
+// The file is read again whenever its write time changed: several Explorer processes load the mod, each one writes the whole list,
+// and a copy
 // that was read once would write over what another process changed since (and its sidebar would never show a new tag).
 void TagListLoadLocked() {
     g_tagListWritable = false;
@@ -417,10 +463,16 @@ void TagListLoadLocked() {
     std::wstring text;
     bool missing = false;
     std::vector<TagDef> loaded;
+    ULONGLONG stamp = path.empty() ? 0 : TagListFileStamp(path);
+    if (g_tagListLoaded && stamp && stamp == g_tagListStamp) {
+        g_tagListWritable = true;
+        return;
+    }
     if (!path.empty() && TagListReadFile(path, &text, &missing)) {
         g_tagListWritable = true;
         if (TagListParse(text, &loaded)) {
             g_tagList = std::move(loaded);
+            g_tagListStamp = stamp;
         }
     } else if (missing) {
         // The list of earlier versions was a Windhawk value: it moves to the file, then the value goes.

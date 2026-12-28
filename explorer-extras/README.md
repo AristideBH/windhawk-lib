@@ -64,7 +64,7 @@ A sidebar in place of Explorer's navigation pane, off until you turn on **Replac
 - **Pin by drop, reorder by drag.** Drop a folder to pin it, drop files on a tag to label them, drag rows to reorder.
 - **Tag lists.** A tag opens every file that has it, across your local drives, in a sortable list. Rename, recolour or delete a tag everywhere at once.
 - **Favorites are Quick access.** Sidebar Favorites are Explorer's own Quick access pins: a pin added or removed in the sidebar stays that way after the mod is disabled or removed.
-- **Background indexing.** With the sidebar on and **Show labels** enabled, the local fixed drives are indexed in the background to list the files of each tag.
+- **Background indexing.** With the sidebar on and **Show labels** enabled, the local fixed drives are indexed in the background (at most once a day) to list the files of each tag.
 - **Options.** File counts, free space and an eject button on drives, keyboard use.
 
 More in [`docs/sidebar.md`](docs/sidebar.md).

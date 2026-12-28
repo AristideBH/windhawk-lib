@@ -147,7 +147,7 @@ struct SidebarPanel {
     };
     std::vector<DriveBar> driveBars;
     unsigned settingsVersion = 0;  // g_sidebarSettingsVersion when this sidebar was made.
-    bool suppressClick = false;  // A row was dragged to a new place: the release is not a click.
+    ULONGLONG suppressClickUntil = 0;  // A row is being dragged to a new place, or just was: a click until then is not one.
 };
 
 // 10j2 (Locations), used by the shell below.
@@ -203,11 +203,15 @@ HWND SidebarWindow() {
 }
 
 bool SidebarSectionCollapsed(std::wstring const& key) {
-    return Wh_GetIntValue(SidebarCollapsedValue(key).c_str(), 0) != 0;
+    int value = Wh_GetIntValue(ModUserValue(SidebarCollapsedValue(key)).c_str(), -1);
+    if (value < 0) {
+        value = Wh_GetIntValue(SidebarCollapsedValue(key).c_str(), 0);  // As earlier versions named it.
+    }
+    return value != 0;
 }
 
 void SidebarSetSectionCollapsed(std::wstring const& key, bool collapsed) {
-    Wh_SetIntValue(SidebarCollapsedValue(key).c_str(), collapsed ? 1 : 0);
+    Wh_SetIntValue(ModUserValue(SidebarCollapsedValue(key)).c_str(), collapsed ? 1 : 0);
 }
 
 namespace {
@@ -530,6 +534,9 @@ void SidebarAttachReorder(WindowState* state, muxc::Button const& button,
         if (!was) {
             return;
         }
+        if (state->sidebar) {
+            state->sidebar->suppressClickUntil = GetTickCount64() + 250;  // The release's own click may still come.
+        }
         showLine(-1);
         if (auto b = weak.get()) {
             b.Opacity(drag->opacity);
@@ -544,7 +551,7 @@ void SidebarAttachReorder(WindowState* state, muxc::Button const& button,
             return;
         }
         if (state->sidebar) {
-            state->sidebar->suppressClick = false;
+            state->sidebar->suppressClickUntil = 0;
         }
         drag->down = true;
         drag->active = false;
@@ -565,7 +572,7 @@ void SidebarAttachReorder(WindowState* state, muxc::Button const& button,
             }
             drag->active = true;
             if (state->sidebar) {
-                state->sidebar->suppressClick = true;
+                state->sidebar->suppressClickUntil = MAXULONGLONG;  // Until the drag ends.
             }
             if (auto b = weak.get()) {
                 b.CapturePointer(args.Pointer());
@@ -976,9 +983,11 @@ bool SidebarPaneRect(WindowState* state, SidebarPanel* panel, RECT* rect) {
         return false;
     }
     panel->passWidth = 0;
+    UINT dpi = GetDpiForWindow(state->topLevel);
+    LONG gap = MulDiv(24, dpi ? (int)dpi : 96, 96);  // How far apart two edges can be and still be neighbours.
     RECT view;
     HWND fileArea = FindVisibleChild(state->topLevel, L"SHELLDLL_DefView");
-    if (fileArea && GetWindowRect(fileArea, &view) && view.left > rect->right && view.left - rect->right <= 24 &&
+    if (fileArea && GetWindowRect(fileArea, &view) && view.left > rect->right && view.left - rect->right <= gap &&
         view.top < rect->bottom && view.bottom > rect->top) {
         panel->passWidth = view.left - rect->right;
         rect->right = view.left;
@@ -986,7 +995,7 @@ bool SidebarPaneRect(WindowState* state, SidebarPanel* panel, RECT* rect) {
     // The same on the left: Explorer leaves a margin between the tab's edge and the tree.
     RECT tab;
     HWND tabWindow = FindVisibleChild(state->topLevel, L"ShellTabWindowClass");
-    if (tabWindow && GetWindowRect(tabWindow, &tab) && tab.left < rect->left && rect->left - tab.left <= 24) {
+    if (tabWindow && GetWindowRect(tabWindow, &tab) && tab.left < rect->left && rect->left - tab.left <= gap) {
         // Said once for a width, not on every tick (it ran sixteen times a second and slowed the window).
         if (panel->coverLogged != rect->left - tab.left) {
             panel->coverLogged = rect->left - tab.left;
@@ -1062,7 +1071,13 @@ void SidebarPlace(SidebarPanel* panel, RECT const& r) {
     panel->bridge.Show();
     SetWindowPos((HWND)panel->bridge.WindowId().Value, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     if (panel->grip) {
-        double scale = GetDpiForWindow((HWND)panel->bridge.WindowId().Value) / 96.0;
+        double scale = 0;  // The island's own scale: the window's DPI can read 96 while it draws at 150 %.
+        if (panel->host && panel->host.XamlRoot()) {
+            scale = panel->host.XamlRoot().RasterizationScale();
+        }
+        if (scale <= 0) {
+            scale = GetDpiForWindow((HWND)panel->bridge.WindowId().Value) / 96.0;
+        }
         panel->grip.Width(panel->passWidth > 0 && !panel->uncovered ? panel->passWidth / (scale > 0 ? scale : 1.0) + 2 : 0.0);
     }
     panel->rect = r;

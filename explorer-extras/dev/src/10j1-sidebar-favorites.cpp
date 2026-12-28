@@ -42,9 +42,9 @@ void FavoritesEach(Each each) {
         ULONG got = 0;
         while (list->Next(1, &child, &got) == S_OK && got == 1) {
             SFGAOF attributes = 0;
-            child->GetAttributes(SFGAO_FOLDER, &attributes);
+            child->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes);
             bool goOn = true;
-            if (attributes & SFGAO_FOLDER) {
+            if ((attributes & SFGAO_FOLDER) && !(attributes & SFGAO_STREAM)) {  // A zip archive is both.
                 goOn = each(child);
             }
             child->Release();
@@ -399,8 +399,8 @@ void SidebarFillFavorites(WindowState* state, SidebarPanel* panel) {
             muxc::ToolTipService::SetToolTip(row.button, winrt::box_value(winrt::hstring(Str(L"sidebar.missing"))));
         }
         Keep(row.button, row.button.Click(winrt::auto_revoke, [state, pidl](Inspectable const&, mux::RoutedEventArgs const&) {
-            if (state->sidebar && state->sidebar->suppressClick) {
-                state->sidebar->suppressClick = false;  // The release of a drag that moved the row.
+            if (state->sidebar && GetTickCount64() < state->sidebar->suppressClickUntil) {
+                state->sidebar->suppressClickUntil = 0;  // The release of a drag that moved the row.
                 return;
             }
             if (pidl) {
@@ -643,6 +643,9 @@ struct SidebarDropTarget : IDropTarget {
     }
 
     void HelperLeave() {
+        if (!described.empty()) {
+            Describe(L"reset", DROPIMAGE_INVALID, L"", L"");  // Our hint must not stay over the next target.
+        }
         if (helper && helperActive) {
             helper->DragLeave();
         }

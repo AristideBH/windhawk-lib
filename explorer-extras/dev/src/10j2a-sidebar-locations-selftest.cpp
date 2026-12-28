@@ -38,7 +38,7 @@ void SidebarLocationsSelfTest() {
     expect(!LocationVisible(key), L"hiding is saved");
     LocationSetVisible(key, true);
     expect(LocationVisible(key), L"showing again is saved");
-    Wh_DeleteValue((std::wstring(L"sidebar.loc.") + key).c_str());
+    Wh_DeleteValue(ModUserValue(std::wstring(L"sidebar.loc.") + key).c_str());
 
     if (failure.empty()) {
         Wh_Log(L"LOCATIONS SELFTEST pass");

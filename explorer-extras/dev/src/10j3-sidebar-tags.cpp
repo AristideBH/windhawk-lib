@@ -475,14 +475,7 @@ void TagsFillManageMenu(WindowState* state, muxc::MenuFlyout const& menu, mux::F
         if (!weakAnchor.get()) {
             return;
         }
-        TagsStartEdit(state, std::wstring(), 0, std::wstring(), [state](std::wstring const& name) {
-            std::wstring wrong = TagsProblemOf(name, std::wstring());
-            if (wrong.empty()) {
-                TagListAdd(name, 0);
-                TagListTouch(name);
-            }
-            return wrong;
-        });
+        TagsStartEdit(state, std::wstring(), 0, std::wstring(), TagsNewAccept());
     }));
     menu.Items().Append(add);
     auto all = TagListSnapshot();
@@ -752,8 +745,8 @@ void SidebarFillTags(WindowState* state, SidebarPanel* panel) {
         row.button.ContextFlyout(flyout);
         std::wstring tagName = tag.name;
         Keep(row.button, row.button.Click(winrt::auto_revoke, [state, tagName](Inspectable const&, mux::RoutedEventArgs const&) {
-            if (state->sidebar && state->sidebar->suppressClick) {
-                state->sidebar->suppressClick = false;  // The release of a drag that moved the row.
+            if (state->sidebar && GetTickCount64() < state->sidebar->suppressClickUntil) {
+                state->sidebar->suppressClickUntil = 0;  // The release of a drag that moved the row.
                 return;
             }
             TagResultsShow(state, tagName);
@@ -883,6 +876,9 @@ void SidebarKeyDown(WindowState* state, mux::Input::KeyRoutedEventArgs const& ar
 
 // Every few ticks: the rows when the tags changed, and the progress of a running change.
 void TagsTick(WindowState* state, SidebarPanel* panel) {
+    if (!g_labels) {
+        return;  // No Tags section on show.
+    }
 #ifdef EXTRAS_VERBOSE
     // Debug build: a file named open-tag-new-tab.txt in %LOCALAPPDATA%\ExplorerExtras, holding a tag's name, opens that tag in a new
     // tab of the window that is in front (a way to try "Open in new tab" without the pointer).

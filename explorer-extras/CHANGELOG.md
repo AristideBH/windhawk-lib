@@ -2,6 +2,18 @@
 
 Versions are the `@version` of the mod. The newest is first. Dates are when the version was tested by the author.
 
+## 1.1.11 (2026-12-28)
+
+### Changed
+- **Less work when idle:** the tag list file and the saved orders are read again only when needed.
+- **Several users:** the order of Favorites and tags, hidden places and closed sections are kept per user.
+- **Cloud folders** registered for the whole computer are listed too.
+
+### Fixed
+- **Favorites:** zip archives are no longer listed as pinned folders.
+- **Tag lists:** leaving the list while a name is typed drops it instead of keeping half a name, and a right-click on a location opens the menu.
+- **Sidebar:** a click or Enter after a row was moved is no longer ignored, the drop hint goes when a drag leaves, and edges are measured with the screen's scale.
+
 ## 1.1.10 (2026-12-28)
 
 ### Changed

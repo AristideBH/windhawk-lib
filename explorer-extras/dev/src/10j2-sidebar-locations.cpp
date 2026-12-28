@@ -104,12 +104,24 @@ void LocationAddKnown(std::vector<LocationEntry>& list, const wchar_t* key, REFK
     LocationAdd(list, key, pidl, path, false);
 }
 
-// The cloud folders the sync clients registered (OneDrive and the like): HKCU\...\SyncRootManager\<id>\UserSyncRoots holds
-// one value per user, whose data is the folder.
-void LocationAddCloudRoots(std::vector<LocationEntry>& list) {
+// One registered cloud folder, unless it is gone or already listed.
+void LocationAddCloudRoot(std::vector<LocationEntry>& list, const wchar_t* id, std::wstring const& path) {
+    for (auto const& entry : list) {
+        if (!entry.path.empty() && _wcsicmp(entry.path.c_str(), path.c_str()) == 0) {
+            return;
+        }
+    }
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        LocationAdd(list, L"cloud." + std::wstring(id), LocationParse(path.c_str()), path, false);
+    }
+}
+
+// The cloud folders the sync clients registered (OneDrive and the like): <hive>\...\SyncRootManager\<id>\UserSyncRoots holds
+// one value per user, whose data is the folder. Under HKCU it is the first value; under HKLM, the one named by the user's SID.
+void LocationAddCloudRootsOf(std::vector<LocationEntry>& list, HKEY hive) {
     HKEY root = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SyncRootManager", 0,
-                      KEY_READ, &root) != ERROR_SUCCESS) {
+    if (RegOpenKeyExW(hive, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\SyncRootManager", 0, KEY_READ, &root) !=
+        ERROR_SUCCESS) {
         return;
     }
     wchar_t id[256];
@@ -119,32 +131,36 @@ void LocationAddCloudRoots(std::vector<LocationEntry>& list) {
             break;
         }
         std::wstring sub = std::wstring(id) + L"\\UserSyncRoots";
-        HKEY roots = nullptr;
-        if (RegOpenKeyExW(root, sub.c_str(), 0, KEY_READ, &roots) != ERROR_SUCCESS) {
-            continue;
-        }
-        wchar_t valueName[128];
         wchar_t data[MAX_PATH * 2];
-        DWORD nameLength = ARRAYSIZE(valueName);
         DWORD dataBytes = sizeof(data) - sizeof(wchar_t);
         DWORD type = 0;
-        if (RegEnumValueW(roots, 0, valueName, &nameLength, nullptr, &type, (BYTE*)data, &dataBytes) == ERROR_SUCCESS &&
-            type == REG_SZ) {
-            data[dataBytes / sizeof(wchar_t)] = 0;
-            std::wstring path = data;
-            bool known = false;
-            for (auto const& entry : list) {
-                if (!entry.path.empty() && _wcsicmp(entry.path.c_str(), path.c_str()) == 0) {
-                    known = true;
-                }
+        bool found = false;
+        if (hive == HKEY_LOCAL_MACHINE) {
+            found = RegGetValueW(root, sub.c_str(), ModUser().c_str(), RRF_RT_REG_SZ, nullptr, data, &dataBytes) == ERROR_SUCCESS;
+        } else {
+            HKEY roots = nullptr;
+            if (RegOpenKeyExW(root, sub.c_str(), 0, KEY_READ, &roots) != ERROR_SUCCESS) {
+                continue;
             }
-            if (!known && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
-                LocationAdd(list, L"cloud." + std::wstring(id), LocationParse(path.c_str()), path, false);
+            wchar_t valueName[128];
+            DWORD nameLength = ARRAYSIZE(valueName);
+            found = RegEnumValueW(roots, 0, valueName, &nameLength, nullptr, &type, (BYTE*)data, &dataBytes) == ERROR_SUCCESS &&
+                    type == REG_SZ;
+            if (found) {
+                data[dataBytes / sizeof(wchar_t)] = 0;
             }
+            RegCloseKey(roots);
         }
-        RegCloseKey(roots);
+        if (found) {
+            LocationAddCloudRoot(list, id, data);
+        }
     }
     RegCloseKey(root);
+}
+
+void LocationAddCloudRoots(std::vector<LocationEntry>& list) {
+    LocationAddCloudRootsOf(list, HKEY_CURRENT_USER);
+    LocationAddCloudRootsOf(list, HKEY_LOCAL_MACHINE);
 }
 
 void LocationAddFolder(std::vector<LocationEntry>& list, std::wstring key, std::wstring const& path) {
@@ -255,7 +271,10 @@ void LocationRefreshRemote() {
 }  // namespace
 
 bool LocationVisible(std::wstring const& key) {
-    int value = Wh_GetIntValue(LocationValueName(key).c_str(), -1);
+    int value = Wh_GetIntValue(ModUserValue(LocationValueName(key)).c_str(), -1);
+    if (value < 0) {
+        value = Wh_GetIntValue(LocationValueName(key).c_str(), -1);  // Before the values were per user.
+    }
     if (value < 0) {
         value = Wh_GetIntValue((L"sidebar.loc." + key).c_str(), 1);  // As earlier versions named it.
     }
@@ -263,7 +282,7 @@ bool LocationVisible(std::wstring const& key) {
 }
 
 void LocationSetVisible(std::wstring const& key, bool visible) {
-    Wh_SetIntValue(LocationValueName(key).c_str(), visible ? 1 : 0);
+    Wh_SetIntValue(ModUserValue(LocationValueName(key)).c_str(), visible ? 1 : 0);
 }
 
 // The key of the entry whose folder holds `folder`, the closest one when several do; empty when none does.
@@ -684,7 +703,7 @@ void SidebarAddDriveGroup(WindowState* state, SidebarPanel* panel, muxc::StackPa
         row.button.Content().as<muxc::Grid>().Children().Append(elbow.as<mux::UIElement>());
         list.Children().Append(row.button);
     }
-    bool open = !collapsible || Wh_GetIntValue(L"sidebar.collapsed.drives", 0) == 0;
+    bool open = !collapsible || !SidebarSectionCollapsed(L"drives");
     list.Visibility(open ? mux::Visibility::Visible : mux::Visibility::Collapsed);
     if (chevron) {
         chevron.Glyph(open ? L"\uE70E" : L"\uE70D");
@@ -708,7 +727,7 @@ void SidebarAddDriveGroup(WindowState* state, SidebarPanel* panel, muxc::StackPa
         }
         bool nowOpen = p->driveChildren.Visibility() != mux::Visibility::Visible;
         p->driveChildren.Visibility(nowOpen ? mux::Visibility::Visible : mux::Visibility::Collapsed);
-        Wh_SetIntValue(L"sidebar.collapsed.drives", nowOpen ? 0 : 1);
+        SidebarSetSectionCollapsed(L"drives", !nowOpen);
         if (auto glyph = weakChevron.get()) {
             glyph.Glyph(nowOpen ? L"\uE70E" : L"\uE70D");
         }

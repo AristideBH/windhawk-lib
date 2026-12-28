@@ -99,6 +99,7 @@ struct TagViewPanel {
     std::vector<TagLine> tagLines;
     bool tagsByCount = false;  // The list of tags in the order of their number of files, most first (else by name).
     muxc::Grid editRow{nullptr};  // The name box of a tag being renamed or made, over the list of tags.
+    std::shared_ptr<bool> editFinished;  // Set to true to drop that box without keeping what was typed.
     mud::DispatcherQueueTimer editTimer{nullptr};  // Opens that box once the menu has closed; held, or it would be dropped.
     bool fromTagsList = false;  // This tag's list was opened from the list of tags: Back goes there.
     bool ready = false;      // The index has had its first walk.
@@ -525,6 +526,7 @@ void TagViewStartEdit(WindowState* state, std::wstring const& renaming, std::fun
     g_renaming = true;
 
     auto finished = std::make_shared<bool>(false);
+    view->editFinished = finished;
     winrt::weak_ref<muxc::TextBox> weakBox = box;
     auto finish = [state, finished, weakBox, accept](int mode) {  // 0 Enter, 1 the box lost the keyboard, 2 Escape.
         if (*finished) {
@@ -773,6 +775,9 @@ void TagViewMakeRow(WindowState* state, TagViewPanel* view, size_t index) {
         auto location = TagViewCell(row.folder, 1, true);
         std::wstring folder = row.folder;
         Keep(location, location.PointerPressed(winrt::auto_revoke, [state, folder](Inspectable const&, mux::Input::PointerRoutedEventArgs const& args) {
+            if (!args.GetCurrentPoint(nullptr).Properties().IsLeftButtonPressed()) {
+                return;  // A right-click is the row's menu.
+            }
             args.Handled(true);
             TagViewLater(state, [state, folder]() { TagViewOpenFolder(state, folder); });
         }));
@@ -1504,6 +1509,10 @@ void TagViewCloseEdit(TagViewPanel* view) {
         }
         if (!view->editRow) {
             return;
+        }
+        if (view->editFinished) {
+            *view->editFinished = true;  // Before the box goes: its LostFocus would keep a half-typed name.
+            view->editFinished = nullptr;
         }
         auto row = view->editRow;
         view->editRow = nullptr;

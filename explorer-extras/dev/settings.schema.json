@@ -473,7 +473,7 @@
       "type": "bool",
       "default": false,
       "name": "Ctrl+B shows and hides the navigation pane",
-      "description": "Ctrl+B in a File Explorer window shows or hides the navigation pane, and with it the sidebar, as View, Show, Navigation pane does.",
+      "description": "Ctrl+B in a File Explorer window shows or hides the navigation pane, and with it the sidebar, as View, Show, Navigation pane does. It needs the Details pane turned on.",
       "needs": "now"
     },
     {
