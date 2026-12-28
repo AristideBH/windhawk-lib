@@ -72,6 +72,8 @@ struct TagViewPanel {
     muxc::Grid root{nullptr};
     int bgMode = -99;  // The background shown (the Columns panel's, 10c), and the theme it was set for.
     bool bgDark = false;
+    bool bgFallback = false;  // The theme colour stands in for Explorer's list colour, which could not be sampled.
+    HWND bgFailedList = nullptr;
     muxc::Grid iconHost{nullptr};
     muxc::TextBlock title{nullptr};
     muxc::TextBlock count{nullptr};
@@ -1355,7 +1357,8 @@ void TagViewBuild(WindowState* state, TagViewPanel* view) {
     view->source = source;
     view->bridge = source.SiteBridge();
     // The list stands where the columns would: it takes their background (Explorer's, the theme's, Acrylic or Mica).
-    IslandBackgroundTick(source, root, g_backgroundMode.load(), state->topLevel, &view->bgMode, &view->bgDark);
+    IslandBackgroundTick(source, root, g_backgroundMode.load(), state->topLevel, &view->bgMode, &view->bgDark,
+                         &view->bgFallback, &view->bgFailedList);
 }
 
 bool TagViewViewRect(WindowState* state, RECT* rect) {
@@ -1544,7 +1547,8 @@ void TagViewTick(WindowState* state) {
     }
     view->ticks++;
     if (view->ticks % 20 == 0) {
-        IslandBackgroundTick(view->source, view->root, g_backgroundMode.load(), state->topLevel, &view->bgMode, &view->bgDark);
+        IslandBackgroundTick(view->source, view->root, g_backgroundMode.load(), state->topLevel, &view->bgMode, &view->bgDark,
+                         &view->bgFallback, &view->bgFailedList);
     }
     // The list belongs to one tab: it goes out of sight while another tab shows, and the sidebar follows that tab's folder.
     if (view->tab && !IsWindow(view->tab)) {

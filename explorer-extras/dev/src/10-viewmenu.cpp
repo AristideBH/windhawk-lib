@@ -66,6 +66,50 @@ void RemoveMenuEntry(WindowState* state) {
 }
 
 void PaneMenuSetup(WindowState* state, ItemsVector const& items);  // 10d: the details pane's entry.
+void PaneMenuTexts(WindowState* state, bool fallback);             // 10d
+
+// Columns shows: none of Explorer's eight layouts keeps its dot.
+void UncheckLayoutEntries(WindowState* state) {
+    if (!state->menuItems) {
+        return;
+    }
+    try {
+        for (uint32_t i = 0; i < 8 && i < state->menuItems.Size(); i++) {
+            if (auto radio = state->menuItems.GetAt(i).try_as<muxc::RadioMenuFlyoutItem>(); radio && radio.IsChecked()) {
+                radio.IsChecked(false);
+            }
+        }
+    } catch (...) {
+        LogHresult(L"UncheckLayoutEntries");
+    }
+}
+
+// The View menu is about to open: its dots and texts are brought up to date.
+void ViewMenuOpening() {
+    WindowState* state = StateForThisThread(false);
+    if (!state || g_unloading) {
+        return;
+    }
+    try {
+        if (state->menuItem && state->menuItems) {
+            // The layouts may have had no group name yet when our entry was made.
+            if (state->menuItem.GroupName().empty()) {
+                if (auto first = state->menuItems.GetAt(0).try_as<muxc::RadioMenuFlyoutItem>(); first && !first.GroupName().empty()) {
+                    state->menuItem.GroupName(first.GroupName());
+                }
+            }
+            // Not state->on alone: it stays true on a tab that is not in Columns, where the panel is hidden.
+            bool shown = state->on && !state->softHidden;
+            state->menuItem.IsChecked(shown);
+            if (shown) {
+                UncheckLayoutEntries(state);
+            }
+        }
+    } catch (...) {
+        LogHresult(L"ViewMenuOpening");
+    }
+    PaneMenuTexts(state, true);
+}
 void AddMenuEntry(WindowState* state, ItemsVector const& items) {
     try {
         bool columnsOn = g_enabled;
@@ -197,6 +241,10 @@ bool CheckViewButton(WindowState* state, muxc::Button const& button) {
             AddMenuEntry(state, items);
         }
         PaneMenuSetup(state, items);
+        if (state->openingMenu.get() != menu) {
+            Keep(menu, menu.Opening(winrt::auto_revoke, [](Inspectable const&, Inspectable const&) { ViewMenuOpening(); }));
+            state->openingMenu = winrt::make_weak(menu);
+        }
         if (state->viewButton != button) {
             RestoreViewButtonIcon(state);
             state->viewButton = button;

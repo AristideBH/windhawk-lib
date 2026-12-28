@@ -493,7 +493,7 @@ std::atomic<bool> g_tagIndexReady{false};
 std::atomic<size_t> g_tagIndexSeen{0};
 HANDLE g_tagIndexStopEvent = nullptr;
 HANDLE g_tagIndexLock = INVALID_HANDLE_VALUE;
-std::vector<std::thread> g_tagIndexThreads;
+[[clang::no_destroy]] std::vector<std::thread> g_tagIndexThreads;
 
 ULONGLONG TagIndexNow() {
     FILETIME time;
@@ -523,9 +523,13 @@ bool TagIndexReadFile(std::wstring const& path, std::wstring* text, ULONGLONG* s
     *stamp = ((ULONGLONG)written.dwHighDateTime << 32) | written.dwLowDateTime;
     LARGE_INTEGER size{};
     GetFileSizeEx(file, &size);
+    if (size.QuadPart < 0 || size.QuadPart >= (256LL << 20)) {
+        CloseHandle(file);
+        return false;
+    }
     std::string raw((size_t)size.QuadPart, '\0');
     DWORD read = 0;
-    bool ok = size.QuadPart == 0 || (size.QuadPart < (256LL << 20) && ReadFile(file, raw.data(), (DWORD)raw.size(), &read, nullptr) && read == raw.size());
+    bool ok = size.QuadPart == 0 || (ReadFile(file, raw.data(), (DWORD)raw.size(), &read, nullptr) && read == raw.size());
     CloseHandle(file);
     if (!ok) {
         return false;

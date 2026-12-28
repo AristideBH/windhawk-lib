@@ -405,7 +405,30 @@ int LabelsFontCount() {
     return (int)t_labelsFonts.size();
 }
 
-// Frees the fonts of this thread. At unload each thread does it for itself (RevokeKeptThreads).
+// What the row that was just painted needs from the elements that paint after it.
+struct LabelsRowContext {
+    void* item = nullptr;
+    LabelsView view = LabelsView::None;
+    RECT row = {};
+    RECT block = {};  // The text block of Tiles and Icons rows, in the device context's coordinates.
+    RECT name = {};   // The name line of a Content row, once it has been painted.
+    int nameTextLeft = 0;  // Where its text starts.
+    bool haveName = false;
+    bool folder = false;
+    std::wstring typeName;  // The text of the type line of a Content row, from the cache.
+    UINT dpi = 96;
+    int iconLeft = 0;
+    int iconBottom = 0;
+    std::vector<int> colours;
+    bool more = false;
+    int side = 8;
+    int lineHeight = 16;
+    int columnPad = 18;
+    bool drawn = false;
+};
+[[clang::no_destroy]] thread_local LabelsRowContext t_labelsRow;
+
+// Frees the fonts of this thread, and the last painted row. At unload each thread does it for itself (RevokeKeptThreads).
 void LabelsReleaseFonts() {
     for (auto& entry : t_labelsFonts) {
         if (entry.second) {
@@ -413,6 +436,7 @@ void LabelsReleaseFonts() {
         }
     }
     t_labelsFonts.clear();
+    t_labelsRow = LabelsRowContext{};
 }
 
 int LabelsTextWidth(HDC dc, std::wstring const& text, UINT dpi, int fontPx = 13) {
@@ -475,28 +499,6 @@ bool LabelsScanText(HDC dc, RECT const& band, int* left, int* right) {
     return found;
 }
 
-// What the row that was just painted needs from the elements that paint after it.
-struct LabelsRowContext {
-    void* item = nullptr;
-    LabelsView view = LabelsView::None;
-    RECT row = {};
-    RECT block = {};  // The text block of Tiles and Icons rows, in the device context's coordinates.
-    RECT name = {};   // The name line of a Content row, once it has been painted.
-    int nameTextLeft = 0;  // Where its text starts.
-    bool haveName = false;
-    bool folder = false;
-    std::wstring typeName;  // The text of the type line of a Content row, from the cache.
-    UINT dpi = 96;
-    int iconLeft = 0;
-    int iconBottom = 0;
-    std::vector<int> colours;
-    bool more = false;
-    int side = 8;
-    int lineHeight = 16;
-    int columnPad = 18;
-    bool drawn = false;
-};
-thread_local LabelsRowContext t_labelsRow;
 thread_local int t_contentTextOffset = -1;  // Where a Content row's text starts, learned from a row that has a Type line.
 
 void LabelsDrawBlock(HDC dc, LabelsRowContext const& row, LabelsPlace const& place) {
@@ -872,12 +874,15 @@ void WINAPI LabelsPaintContent_Hook(void* self, HDC dc, const RECT* rect) {
     // Before the child paints: is it part of a row that the filter dims, and what colour is behind it?
     bool dim = false;
     COLORREF behind = 0;
-    if (usable) {
+    LabelsKind own = kOther;
+    bool known = false;  // `own` was looked up, so it is not looked up again after the paint.
+    if (usable && g_labelsFilterAny) {
         try {
-            LabelsKind own = LabelsKindOf(self);
+            own = LabelsKindOf(self);
+            known = true;
             if (own == kImage || own == kProperty || own == kSmartProperty || own == kElement || own == kTilesCollection ||
                 own == kSmartCollection || own == kDetailsCollection || own == kBase) {
-                LabelsFilter* filter = g_labelsFilterAny ? LabelsFilterOfThread() : nullptr;
+                LabelsFilter* filter = LabelsFilterOfThread();
                 if (filter) {
                     void* item = LabelsGetParent(self);
                     for (int up = 0; item && up < 4 && LabelsKindOf(item) != kItem; up++) {
@@ -903,7 +908,7 @@ void WINAPI LabelsPaintContent_Hook(void* self, HDC dc, const RECT* rect) {
         return;
     }
     try {
-        LabelsKind kind = LabelsKindOf(self);
+        LabelsKind kind = known ? own : LabelsKindOf(self);
         if (kind == kItem) {
             LabelsOnItem(self, dc, rect);
         } else if (kind == kProperty || kind == kSmartProperty) {
@@ -932,7 +937,10 @@ void LabelsRepaintWindows(std::wstring const& folderPath) {
     std::lock_guard<std::mutex> lock(g_statesMutex);
     for (auto& state : g_states) {
         if (state->queue) {
-            state->queue.TryEnqueue([]() { LabelsRefreshColumns(); });
+            try {
+                state->queue.TryEnqueue([]() { LabelsRefreshColumns(); });
+            } catch (...) {
+            }
         }
     }
 }

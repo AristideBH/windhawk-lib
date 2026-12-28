@@ -1300,7 +1300,7 @@ void OpenFolderInNewTab(WindowState* state, PCIDLIST_ABSOLUTE folder) {
     try {
         auto timer = state->queue.CreateTimer();
         timer.Interval(std::chrono::milliseconds(10));
-        Keep(timer, timer.Tick(winrt::auto_revoke, [](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
+        StartHeldTimer(timer, [](mud::DispatcherQueueTimer const& sender) {
             WindowState* now = StateForThisThread(false);
             if (!now || g_unloading || TryShowNewTab(now)) {
                 sender.Stop();
@@ -1308,8 +1308,7 @@ void OpenFolderInNewTab(WindowState* state, PCIDLIST_ABSOLUTE folder) {
                     OnTick();  // Notices the new folder at once.
                 }
             }
-        }));
-        timer.Start();
+        });
     } catch (...) {
         LogHresult(L"watching for the new tab");
     }

@@ -183,6 +183,7 @@ void EntryTick() {
                 ShowPanel(state);
                 if (state->on && state->menuItem) {
                     state->menuItem.IsChecked(true);
+                    UncheckLayoutEntries(state);
                 }
                 StopEntry(state);
             }
@@ -520,13 +521,12 @@ void WINAPI CommandBarManagerCommandBar_Hook(void* pThis, void* commandBar) {
                 try {
                     auto timer = queue.CreateTimer();
                     timer.Interval(std::chrono::milliseconds(400));
-                    Keep(timer, timer.Tick(winrt::auto_revoke, [held](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
+                    StartHeldTimer(timer, [held](mud::DispatcherQueueTimer const& sender) {
                         sender.Stop();
                         if (!g_unloading) {
                             OnCommandBarPointer(held, true);
                         }
-                    }));
-                    timer.Start();
+                    });
                 } catch (...) {
                 }
             });

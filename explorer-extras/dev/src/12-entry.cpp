@@ -105,9 +105,9 @@ void LoadSettings() {
         }
     }
 #endif
-    g_sidebarSettingsVersion++;
     g_sidebarDrivesCollapsible = SettingBool(L"sidebarDrivesCollapsible");
     g_sidebarDrivesFlat = SettingBool(L"sidebarDrivesFlat");
+    g_sidebarSettingsVersion++;
     g_previewRedirect = SettingBool(L"previewRedirect");
     g_paneAnim = SettingBool(L"paneAnimation");
     g_panePreview = SettingBool(L"livePreview");
@@ -187,8 +187,8 @@ void Wh_ModSettingsChanged() {
         g_enabled ? 1 : 0, g_detailsPane ? 1 : 0, g_minWidth.load(), g_maxWidth.load(), g_maxItems.load());
     if (!g_enabled) {
         // Off means gone: the Columns entry and the panel go from every window. The details pane and the labels
-        // stay: closing the windows' state would take their handlers with it.
-        if (g_detailsPane || g_labels) {
+        // stay, as does the sidebar: closing the windows' state would take their handlers with it.
+        if (g_detailsPane || g_labels || g_sidebar) {
             ColumnsOffEverywhere();
         } else {
             CloseEverything();

@@ -2,6 +2,35 @@
 
 Versions are the `@version` of the mod. The newest is first. Dates are when the version was tested by the author.
 
+## 1.1.9 (2026-12-28)
+
+### Fixed
+- **View menu, pane entries:** **Navigation pane** and **Details pane** could show an icon and a check mark with no text.
+- **View menu, two dots:** with Columns on, **Details** could keep its dot next to **Columns**.
+
+## 1.1.8 (2026-12-28)
+
+### Fixed
+- **Sidebar, idle and background windows:** the sidebar checks its window less often when nothing happens there, instead of every 60 ms.
+- **Sidebar splitter:** with swapped mouse buttons, a drag over Explorer's splitter is followed with the right button.
+- **Sidebar and tag list backgrounds:** when Explorer's list colour cannot be read, the theme colour is applied once, as in the catalog line.
+- **Sidebar without Columns:** turning Columns off no longer closes the sidebar.
+- **Sidebar settings:** a change to the drive options is read before the sidebar is made again.
+- **Tag index:** a saved index file of an unexpected size is refused before memory is reserved for it, and unloading is safer.
+- Includes the fixes of 1.0.25 (below).
+
+## 1.0.25 (2026-12-28)
+
+Stability, reliability and performance fixes.
+
+### Fixed
+- **Unload:** no endless wait for a window thread that can no longer be opened, and handlers that hear handled events are now released on their thread.
+- **Short timers** (column width animation, open in new tab, drag label fade, toolbar refresh) are held until they stop, so they can no longer be dropped before they run.
+- **Details pane:** swapped mouse buttons are honoured by the splitter and the preview focus checks.
+- **Explorer's list colour:** when it cannot be read, the theme colour is applied once instead of being retried all the time; failed drawing resources are handled.
+- **Labels:** less work on each paint, and the last painted row is released with the fonts.
+- **Graphics adapter list:** stops on any enumeration error.
+
 ## 1.1.7 (2026-12-02)
 
 From the AI review of the catalog update (1.0.24, below), which this line shares.
@@ -83,6 +112,7 @@ Groundwork for the sidebar (design in `docs/superpowers/specs/2026-11-23-sidebar
 
 ### Fixed
 - `build.py` reads the parts with Windows line endings, as a git worktree checks them out.
+
 ## 1.0.24 (2026-12-02)
 
 From the AI review of the 1.0.23 update.

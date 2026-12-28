@@ -1137,6 +1137,7 @@ void SpringLoadTick(WindowState* state);
 void PillHide(Column* column);
 void UpdateLastEdge(WindowState* state);
 void SyncViewButtonIcon(WindowState* state);
+void UncheckLayoutEntries(WindowState* state);  // 10
 
 void HidePanel(WindowState* state, const wchar_t* why) {
     if (!state->source) {
@@ -1509,6 +1510,7 @@ void SoftShowPanel(WindowState* state) {
         g_panelWindow = bridgeWindow;
         if (state->menuItem) {
             state->menuItem.IsChecked(true);
+            UncheckLayoutEntries(state);
         }
     } catch (...) {
         LogHresult(L"SoftShowPanel");
@@ -2637,6 +2639,7 @@ void ChooseColumns(WindowState* state) {
     }
     if (state->menuItem) {
         state->menuItem.IsChecked(true);
+        UncheckLayoutEntries(state);
     }
 }
 

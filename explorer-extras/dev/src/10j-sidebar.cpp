@@ -63,6 +63,8 @@ struct SidebarPanel {
     muxc::Grid background{nullptr};  // The layer under the rows: its colour, or clear over a system backdrop.
     int bgMode = -99;         // The background mode last applied, and its theme.
     bool bgDark = false;
+    bool bgFallback = false;  // The theme colour stands in for Explorer's list colour, which could not be sampled.
+    HWND bgFailedList = nullptr;
     struct Section {
         std::wstring key;
         muxc::StackPanel body{nullptr};
@@ -926,7 +928,8 @@ void SidebarBuild(WindowState* state, SidebarPanel* panel) {
     source.Content(root);
     panel->source = source;
     panel->bridge = source.SiteBridge();
-    IslandBackgroundTick(source, background, IslandBackgroundMode(g_sidebarBackground), state->topLevel, &panel->bgMode, &panel->bgDark);
+    IslandBackgroundTick(source, background, IslandBackgroundMode(g_sidebarBackground), state->topLevel, &panel->bgMode, &panel->bgDark,
+                         &panel->bgFallback, &panel->bgFailedList);
     g_sidebarWindowLocal = (HWND)panel->bridge.WindowId().Value;
     SidebarRegisterDrop(state, panel);
     panel->built = true;
@@ -1108,6 +1111,8 @@ void SidebarTick() {
             }
             return;
         }
+        bool busy = panel->uncovered || !panel->built || panel->tagJob;
+        RetimeTick(panel->timer, &panel->tickMs, TickIntervalMs(state->topLevel, busy));
         if (!g_sidebar) {
             if (panel->shown && panel->bridge) {
                 panel->bridge.Hide();
@@ -1134,7 +1139,7 @@ void SidebarTick() {
         }
         if (panel->built && panel->ticks % 20 == 0) {
             IslandBackgroundTick(panel->source, panel->background, IslandBackgroundMode(g_sidebarBackground), state->topLevel,
-                                 &panel->bgMode, &panel->bgDark);
+                                 &panel->bgMode, &panel->bgDark, &panel->bgFallback, &panel->bgFailedList);
         }
         if (!panel->built) {
             SidebarBuild(state, panel);
@@ -1158,7 +1163,7 @@ void SidebarTick() {
                                      GetParent(captured) != (HWND)panel->bridge.WindowId().Value;
                 // After a touch or a pen the island stays off the splitter for a moment even though no button is down.
                 bool touchWindow = panel->touchUncoverUntil && GetTickCount64() < panel->touchUncoverUntil;
-                if (splitterHolds || (!touchWindow && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000))) {
+                if (splitterHolds || (!touchWindow && !(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000))) {
                     panel->uncovered = false;
                     panel->touchUncoverUntil = 0;
                 }
