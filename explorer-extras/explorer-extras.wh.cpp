@@ -2,7 +2,7 @@
 // @id              explorer-extras
 // @name            Explorer Extras
 // @description     Additions for File Explorer, one switch per feature: Columns (Miller columns), a details and preview pane (PDF, text, Markdown, images, video, sound), and colour labels (tags) on files and folders.
-// @version         1.0.24
+// @version         1.0.25
 // @author          AristideBH
 // @github          https://github.com/AristideBH
 // @donateUrl       https://ko-fi.com/aristidebh
@@ -560,8 +560,18 @@ COLORREF SampleListBackground(HWND fileList) {
         return CLR_INVALID;
     }
     HDC screen = GetDC(nullptr);
+    if (!screen) {
+        return CLR_INVALID;
+    }
     HDC memory = CreateCompatibleDC(screen);
-    HBITMAP bitmap = CreateCompatibleBitmap(screen, width, height);
+    HBITMAP bitmap = memory ? CreateCompatibleBitmap(screen, width, height) : nullptr;
+    if (!bitmap) {
+        if (memory) {
+            DeleteDC(memory);
+        }
+        ReleaseDC(nullptr, screen);
+        return CLR_INVALID;
+    }
     HGDIOBJ old = SelectObject(memory, bitmap);
     COLORREF result = CLR_INVALID;
     if (PrintWindow(fileList, memory, 0x2 /* PW_RENDERFULLCONTENT */)) {
@@ -3224,9 +3234,31 @@ void Keep(Element const& element, Revoker&& revoker) {
     t_handlers.push_back(std::move(kept));
 }
 
+void LogHresult(const wchar_t* where);
+
+// Starts a timer that would otherwise be dropped, as nobody holds it: its own handler holds it until `tick` stops it (or until
+// the handler is taken off at unload).
+template <typename Tick>
+void StartHeldTimer(mud::DispatcherQueueTimer const& timer, Tick tick) {
+    auto held = std::make_shared<mud::DispatcherQueueTimer>(timer);
+    Keep(timer, timer.Tick(winrt::auto_revoke, [held, tick](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
+        try {
+            tick(sender);
+        } catch (...) {
+            sender.Stop();
+            LogHresult(L"timer");
+        }
+        if (!sender.IsRunning()) {
+            *held = nullptr;
+        }
+    }));
+    timer.Start();
+}
+
 // A routed-event handler that also hears what was handled already, kept the same way.
 template <typename Element>
 void AddRouted(Element const& element, mux::RoutedEvent const& routed, Inspectable const& handler) {
+    RegisterKeepThread();
     element.AddHandler(routed, handler, true);
     auto weak = winrt::make_weak(element);
     KeptHandler kept;
@@ -3264,6 +3296,10 @@ void RunOutsideModal(mud::DispatcherQueue const& queue, std::shared_ptr<std::fun
 // waiting would hang the unload. True when the work ran.
 bool WaitForThreadWork(HANDLE done, DWORD threadId) {
     HANDLE thread = threadId ? OpenThread(SYNCHRONIZE, FALSE, threadId) : nullptr;
+    if (threadId && !thread) {
+        // The thread cannot be opened, so it is taken as gone: nothing would end an endless wait.
+        return WaitForSingleObject(done, 0) == WAIT_OBJECT_0;
+    }
     bool ran = false;
     for (;;) {
         HANDLE handles[2] = {done, thread};
@@ -6299,7 +6335,7 @@ void HarmonizeWidths(WindowState* state) {
     auto timer = state->queue.CreateTimer();
     timer.Interval(std::chrono::milliseconds(16));
     auto frames = std::make_shared<int>(0);
-    Keep(timer, timer.Tick(winrt::auto_revoke, [frames](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
+    StartHeldTimer(timer, [frames](mud::DispatcherQueueTimer const& sender) {
         WindowState* state = StateForThisThread(false);
         if (!state || !state->on) {
             sender.Stop();
@@ -6318,8 +6354,7 @@ void HarmonizeWidths(WindowState* state) {
             }
             UpdatePill(state, false);
         }
-    }));
-    timer.Start();
+    });
     Wh_Log(L"widths harmonized to %d across %d columns", (int)target, (int)state->columns.size());
 }
 
@@ -8810,7 +8845,7 @@ void OpenFolderInNewTab(WindowState* state, PCIDLIST_ABSOLUTE folder) {
     try {
         auto timer = state->queue.CreateTimer();
         timer.Interval(std::chrono::milliseconds(10));
-        Keep(timer, timer.Tick(winrt::auto_revoke, [](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
+        StartHeldTimer(timer, [](mud::DispatcherQueueTimer const& sender) {
             WindowState* now = StateForThisThread(false);
             if (!now || g_unloading || TryShowNewTab(now)) {
                 sender.Stop();
@@ -8818,8 +8853,7 @@ void OpenFolderInNewTab(WindowState* state, PCIDLIST_ABSOLUTE folder) {
                     OnTick();  // Notices the new folder at once.
                 }
             }
-        }));
-        timer.Start();
+        });
     } catch (...) {
         LogHresult(L"watching for the new tab");
     }
@@ -14118,11 +14152,10 @@ void FadeOutGhost(muxc::Canvas const& overlay, mux::FrameworkElement const& ghos
         auto timer = overlay.DispatcherQueue().CreateTimer();
         timer.Interval(std::chrono::milliseconds(130));
         timer.IsRepeating(false);
-        Keep(timer, timer.Tick(winrt::auto_revoke, [remove](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
+        StartHeldTimer(timer, [remove](mud::DispatcherQueueTimer const& sender) {
             sender.Stop();
             remove();
-        }));
-        timer.Start();
+        });
     } catch (...) {
         remove();
     }
@@ -16967,21 +17000,24 @@ int IslandBackgroundMode(int own) {
     return own < 0 ? g_backgroundMode.load() : own;
 }
 
-// Sets the backdrop of `source` and the background of `grid` for `mode`. False when what was asked could not be done yet (Explorer's
-// list colour is not there to sample): the background is the theme's meanwhile, and the caller asks again.
+// Sets the backdrop of `source` and the background of `grid` for `mode`. False when Explorer's list colour was wanted and could not
+// be sampled from `fileList`: the background is then the theme's. With `fallbackShown` that theme background is already there and is
+// not loaded again.
 bool IslandBackgroundApply(mux::Hosting::DesktopWindowXamlSource const& source, muxc::Panel const& grid, int mode,
-                           HWND topLevel) {
+                           HWND fileList, bool fallbackShown) {
     SetPanelBackdrop(source, mode);
     if (mode >= 2) {
         grid.Background(Brush(0, 0, 0, 0));
         return true;
     }
     if (mode == 0) {
-        HWND fileList = topLevel ? FindVisibleChild(topLevel, L"SHELLDLL_DefView") : nullptr;
         COLORREF sampled = fileList ? SampleListBackground(fileList) : CLR_INVALID;
         if (sampled != CLR_INVALID) {
             grid.Background(Brush(255, GetRValue(sampled), GetGValue(sampled), GetBValue(sampled)));
             return true;
+        }
+        if (fallbackShown) {
+            return false;
         }
     }
     grid.Background(LoadXaml(std::wstring(L"<Grid ") + kXamlNs + L" Background='{ThemeResource SolidBackgroundFillColorBaseBrush}'/>")
@@ -16990,23 +17026,31 @@ bool IslandBackgroundApply(mux::Hosting::DesktopWindowXamlSource const& source, 
     return mode != 0;
 }
 
-// On an island's tick: applies the background again when its mode or the theme changed since it was last set.
+// On an island's tick: applies the background again when its mode or the theme changed since it was last set. While the theme
+// fallback stands in for Explorer's list colour (`fallback`), sampling is tried again only when a list other than `failedList`
+// becomes visible.
 void IslandBackgroundTick(mux::Hosting::DesktopWindowXamlSource const& source, muxc::Panel const& grid, int mode, HWND topLevel,
-                          int* shownMode, bool* shownDark) {
+                          int* shownMode, bool* shownDark, bool* fallback, HWND* failedList) {
     if (!source || !grid) {
         return;
     }
     bool dark = IsDarkMode();
-    if (*shownMode == mode && (*shownDark == dark || mode >= 2)) {
+    bool same = *shownMode == mode && (*shownDark == dark || mode >= 2);
+    if (same && !*fallback) {
+        return;
+    }
+    HWND fileList = mode == 0 && topLevel ? FindVisibleChild(topLevel, L"SHELLDLL_DefView") : nullptr;
+    if (same && (!fileList || fileList == *failedList)) {
+        *failedList = fileList;  // Once no list is visible, the next one to show is tried.
         return;
     }
     try {
-        // Recorded only once it is applied: a failed apply, or a sample of Explorer's colour taken before its list is ready, is
-        // tried again on the next tick.
-        if (IslandBackgroundApply(source, grid, mode, topLevel)) {
-            *shownMode = mode;
-            *shownDark = dark;
-        }
+        // Recorded only once it is applied: a failed apply is tried again on the next tick.
+        bool sampled = IslandBackgroundApply(source, grid, mode, fileList, same);
+        *shownMode = mode;
+        *shownDark = dark;
+        *fallback = !sampled;
+        *failedList = sampled ? nullptr : fileList;
     } catch (...) {
         LogHresult(L"island background");
     }
@@ -17078,6 +17122,8 @@ struct DetailsPane {
     muxc::Grid body{nullptr};   // The opaque layer: slides and fades when the pane comes and goes.
     int bgMode = -99;           // The background mode last applied to the body, and its theme.
     bool bgDark = false;
+    bool bgFallback = false;    // The theme colour stands in for Explorer's list colour, which could not be sampled.
+    HWND bgFailedList = nullptr;
     // Explorer's splitter between the file area and the pane is opaque: the island covers it too (its left edge widened over
     // it), with a thin divider, and a grip that hands a drag to the splitter .
     int passWidth = 0;          // The splitter's width under the island's left edge (pixels), 0 when there is none.
@@ -20400,7 +20446,8 @@ void PaneCreateIsland(WindowState* state, DetailsPane* pane, RECT const& r) {
     pane->source = source;
     pane->bridge = bridge;
     pane->rect = r;
-    IslandBackgroundTick(source, body, IslandBackgroundMode(g_paneBackground), state->topLevel, &pane->bgMode, &pane->bgDark);
+    IslandBackgroundTick(source, body, IslandBackgroundMode(g_paneBackground), state->topLevel, &pane->bgMode, &pane->bgDark,
+                         &pane->bgFallback, &pane->bgFailedList);
     Wh_Log(L"details pane: island made over the native pane, %ldx%ld at %ld,%ld", r.right - r.left, r.bottom - r.top, r.left, r.top);
 }
 
@@ -20601,7 +20648,7 @@ void PaneStep(WindowState* state, DetailsPane* pane) {
                                  GetParent(captured) != island;
             // After a touch or a pen the island stays off the splitter for a moment even though no button is down.
             bool touchWindow = pane->touchUncoverUntil && GetTickCount64() < pane->touchUncoverUntil;
-            if (splitterHolds || (!touchWindow && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000))) {
+            if (splitterHolds || (!touchWindow && !(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000))) {
                 pane->uncovered = false;
                 pane->touchUncoverUntil = 0;
             }
@@ -20756,7 +20803,7 @@ void PaneStep(WindowState* state, DetailsPane* pane) {
         bool over = IsWindowVisible(pane->host) && PtInRect(&hostRect, cursor);
         if (over) {
             pane->overTicks++;
-            if (!pane->previewFocused && pane->overTicks >= 3 && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+            if (!pane->previewFocused && pane->overTicks >= 3 && !(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000)) {
                 // The handler is asked to take the focus itself: its window may be in another process,
                 // and Explorer's input must not be attached to that process's.
                 ModalScope modal;
@@ -20809,9 +20856,10 @@ void DetailsTick() {
         if (pane->source && pane->body && pane->ticks % 20 == 0) {
             int mode = pane->bgMode;
             bool dark = pane->bgDark;
+            bool fallback = pane->bgFallback;
             IslandBackgroundTick(pane->source, pane->body, IslandBackgroundMode(g_paneBackground), state->topLevel, &pane->bgMode,
-                                 &pane->bgDark);
-            if ((mode != pane->bgMode || dark != pane->bgDark) && pane->inner) {
+                                 &pane->bgDark, &pane->bgFallback, &pane->bgFailedList);
+            if ((mode != pane->bgMode || dark != pane->bgDark || fallback != pane->bgFallback) && pane->inner) {
                 // The page on show takes the new background too.
                 for (auto const& child : pane->inner.Children()) {
                     if (auto layer = child.try_as<muxc::Grid>()) {
@@ -21032,7 +21080,7 @@ std::vector<std::wstring> DeviceGraphicsFromDxgi() {
         return names;
     }
     IDXGIAdapter1* adapter = nullptr;
-    for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; i++) {
+    for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, &adapter)); i++) {
         DXGI_ADAPTER_DESC1 desc = {};
         if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
             std::wstring name = desc.Description;
@@ -21889,7 +21937,30 @@ int LabelsFontCount() {
     return (int)t_labelsFonts.size();
 }
 
-// Frees the fonts of this thread. At unload each thread does it for itself (RevokeKeptThreads).
+// What the row that was just painted needs from the elements that paint after it.
+struct LabelsRowContext {
+    void* item = nullptr;
+    LabelsView view = LabelsView::None;
+    RECT row = {};
+    RECT block = {};  // The text block of Tiles and Icons rows, in the device context's coordinates.
+    RECT name = {};   // The name line of a Content row, once it has been painted.
+    int nameTextLeft = 0;  // Where its text starts.
+    bool haveName = false;
+    bool folder = false;
+    std::wstring typeName;  // The text of the type line of a Content row, from the cache.
+    UINT dpi = 96;
+    int iconLeft = 0;
+    int iconBottom = 0;
+    std::vector<int> colours;
+    bool more = false;
+    int side = 8;
+    int lineHeight = 16;
+    int columnPad = 18;
+    bool drawn = false;
+};
+[[clang::no_destroy]] thread_local LabelsRowContext t_labelsRow;
+
+// Frees the fonts of this thread, and the last painted row. At unload each thread does it for itself (RevokeKeptThreads).
 void LabelsReleaseFonts() {
     for (auto& entry : t_labelsFonts) {
         if (entry.second) {
@@ -21897,6 +21968,7 @@ void LabelsReleaseFonts() {
         }
     }
     t_labelsFonts.clear();
+    t_labelsRow = LabelsRowContext{};
 }
 
 int LabelsTextWidth(HDC dc, std::wstring const& text, UINT dpi, int fontPx = 13) {
@@ -21959,28 +22031,6 @@ bool LabelsScanText(HDC dc, RECT const& band, int* left, int* right) {
     return found;
 }
 
-// What the row that was just painted needs from the elements that paint after it.
-struct LabelsRowContext {
-    void* item = nullptr;
-    LabelsView view = LabelsView::None;
-    RECT row = {};
-    RECT block = {};  // The text block of Tiles and Icons rows, in the device context's coordinates.
-    RECT name = {};   // The name line of a Content row, once it has been painted.
-    int nameTextLeft = 0;  // Where its text starts.
-    bool haveName = false;
-    bool folder = false;
-    std::wstring typeName;  // The text of the type line of a Content row, from the cache.
-    UINT dpi = 96;
-    int iconLeft = 0;
-    int iconBottom = 0;
-    std::vector<int> colours;
-    bool more = false;
-    int side = 8;
-    int lineHeight = 16;
-    int columnPad = 18;
-    bool drawn = false;
-};
-thread_local LabelsRowContext t_labelsRow;
 thread_local int t_contentTextOffset = -1;  // Where a Content row's text starts, learned from a row that has a Type line.
 
 void LabelsDrawBlock(HDC dc, LabelsRowContext const& row, LabelsPlace const& place) {
@@ -22293,12 +22343,15 @@ void WINAPI LabelsPaintContent_Hook(void* self, HDC dc, const RECT* rect) {
     // Before the child paints: is it part of a row that the filter dims, and what colour is behind it?
     bool dim = false;
     COLORREF behind = 0;
-    if (usable) {
+    LabelsKind own = kOther;
+    bool known = false;  // `own` was looked up, so it is not looked up again after the paint.
+    if (usable && g_labelsFilterAny) {
         try {
-            LabelsKind own = LabelsKindOf(self);
+            own = LabelsKindOf(self);
+            known = true;
             if (own == kImage || own == kProperty || own == kSmartProperty || own == kElement || own == kTilesCollection ||
                 own == kSmartCollection || own == kDetailsCollection || own == kBase) {
-                LabelsFilter* filter = g_labelsFilterAny ? LabelsFilterOfThread() : nullptr;
+                LabelsFilter* filter = LabelsFilterOfThread();
                 if (filter) {
                     void* item = LabelsGetParent(self);
                     for (int up = 0; item && up < 4 && LabelsKindOf(item) != kItem; up++) {
@@ -22324,7 +22377,7 @@ void WINAPI LabelsPaintContent_Hook(void* self, HDC dc, const RECT* rect) {
         return;
     }
     try {
-        LabelsKind kind = LabelsKindOf(self);
+        LabelsKind kind = known ? own : LabelsKindOf(self);
         if (kind == kItem) {
             LabelsOnItem(self, dc, rect);
         } else if (kind == kProperty || kind == kSmartProperty) {
@@ -22353,7 +22406,10 @@ void LabelsRepaintWindows(std::wstring const& folderPath) {
     std::lock_guard<std::mutex> lock(g_statesMutex);
     for (auto& state : g_states) {
         if (state->queue) {
-            state->queue.TryEnqueue([]() { LabelsRefreshColumns(); });
+            try {
+                state->queue.TryEnqueue([]() { LabelsRefreshColumns(); });
+            } catch (...) {
+            }
         }
     }
 }
@@ -24882,13 +24938,12 @@ void WINAPI CommandBarManagerCommandBar_Hook(void* pThis, void* commandBar) {
                 try {
                     auto timer = queue.CreateTimer();
                     timer.Interval(std::chrono::milliseconds(400));
-                    Keep(timer, timer.Tick(winrt::auto_revoke, [held](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
+                    StartHeldTimer(timer, [held](mud::DispatcherQueueTimer const& sender) {
                         sender.Stop();
                         if (!g_unloading) {
                             OnCommandBarPointer(held, true);
                         }
-                    }));
-                    timer.Start();
+                    });
                 } catch (...) {
                 }
             });

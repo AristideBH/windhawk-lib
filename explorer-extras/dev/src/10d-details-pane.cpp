@@ -65,6 +65,8 @@ struct DetailsPane {
     muxc::Grid body{nullptr};   // The opaque layer: slides and fades when the pane comes and goes.
     int bgMode = -99;           // The background mode last applied to the body, and its theme.
     bool bgDark = false;
+    bool bgFallback = false;    // The theme colour stands in for Explorer's list colour, which could not be sampled.
+    HWND bgFailedList = nullptr;
     // Explorer's splitter between the file area and the pane is opaque: the island covers it too (its left edge widened over
     // it), with a thin divider, and a grip that hands a drag to the splitter .
     int passWidth = 0;          // The splitter's width under the island's left edge (pixels), 0 when there is none.
@@ -3391,7 +3393,8 @@ void PaneCreateIsland(WindowState* state, DetailsPane* pane, RECT const& r) {
     pane->source = source;
     pane->bridge = bridge;
     pane->rect = r;
-    IslandBackgroundTick(source, body, IslandBackgroundMode(g_paneBackground), state->topLevel, &pane->bgMode, &pane->bgDark);
+    IslandBackgroundTick(source, body, IslandBackgroundMode(g_paneBackground), state->topLevel, &pane->bgMode, &pane->bgDark,
+                         &pane->bgFallback, &pane->bgFailedList);
     Wh_Log(L"details pane: island made over the native pane, %ldx%ld at %ld,%ld", r.right - r.left, r.bottom - r.top, r.left, r.top);
 }
 
@@ -3593,7 +3596,7 @@ void PaneStep(WindowState* state, DetailsPane* pane) {
                                  GetParent(captured) != island;
             // After a touch or a pen the island stays off the splitter for a moment even though no button is down.
             bool touchWindow = pane->touchUncoverUntil && GetTickCount64() < pane->touchUncoverUntil;
-            if (splitterHolds || (!touchWindow && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000))) {
+            if (splitterHolds || (!touchWindow && !(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000))) {
                 pane->uncovered = false;
                 pane->touchUncoverUntil = 0;
             }
@@ -3748,7 +3751,7 @@ void PaneStep(WindowState* state, DetailsPane* pane) {
         bool over = IsWindowVisible(pane->host) && PtInRect(&hostRect, cursor);
         if (over) {
             pane->overTicks++;
-            if (!pane->previewFocused && pane->overTicks >= 3 && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+            if (!pane->previewFocused && pane->overTicks >= 3 && !(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000)) {
                 // The handler is asked to take the focus itself: its window may be in another process,
                 // and Explorer's input must not be attached to that process's.
                 ModalScope modal;
@@ -3801,9 +3804,10 @@ void DetailsTick() {
         if (pane->source && pane->body && pane->ticks % 20 == 0) {
             int mode = pane->bgMode;
             bool dark = pane->bgDark;
+            bool fallback = pane->bgFallback;
             IslandBackgroundTick(pane->source, pane->body, IslandBackgroundMode(g_paneBackground), state->topLevel, &pane->bgMode,
-                                 &pane->bgDark);
-            if ((mode != pane->bgMode || dark != pane->bgDark) && pane->inner) {
+                                 &pane->bgDark, &pane->bgFallback, &pane->bgFailedList);
+            if ((mode != pane->bgMode || dark != pane->bgDark || fallback != pane->bgFallback) && pane->inner) {
                 // The page on show takes the new background too.
                 for (auto const& child : pane->inner.Children()) {
                     if (auto layer = child.try_as<muxc::Grid>()) {

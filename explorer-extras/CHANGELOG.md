@@ -2,6 +2,18 @@
 
 Versions are the `@version` of the mod. The newest is first. Dates are when the version was tested by the author.
 
+## 1.0.25 (2026-12-28)
+
+Stability, reliability and performance fixes.
+
+### Fixed
+- **Unload:** no endless wait for a window thread that can no longer be opened, and handlers that hear handled events are now released on their thread.
+- **Short timers** (column width animation, open in new tab, drag label fade, toolbar refresh) are held until they stop, so they can no longer be dropped before they run.
+- **Details pane:** swapped mouse buttons are honoured by the splitter and the preview focus checks.
+- **Explorer's list colour:** when it cannot be read, the theme colour is applied once instead of being retried all the time; failed drawing resources are handled.
+- **Labels:** less work on each paint, and the last painted row is released with the fonts.
+- **Graphics adapter list:** stops on any enumeration error.
+
 ## 1.0.24 (2026-12-02)
 
 From the AI review of the 1.0.23 update.

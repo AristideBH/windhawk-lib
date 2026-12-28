@@ -73,9 +73,31 @@ void Keep(Element const& element, Revoker&& revoker) {
     t_handlers.push_back(std::move(kept));
 }
 
+void LogHresult(const wchar_t* where);
+
+// Starts a timer that would otherwise be dropped, as nobody holds it: its own handler holds it until `tick` stops it (or until
+// the handler is taken off at unload).
+template <typename Tick>
+void StartHeldTimer(mud::DispatcherQueueTimer const& timer, Tick tick) {
+    auto held = std::make_shared<mud::DispatcherQueueTimer>(timer);
+    Keep(timer, timer.Tick(winrt::auto_revoke, [held, tick](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
+        try {
+            tick(sender);
+        } catch (...) {
+            sender.Stop();
+            LogHresult(L"timer");
+        }
+        if (!sender.IsRunning()) {
+            *held = nullptr;
+        }
+    }));
+    timer.Start();
+}
+
 // A routed-event handler that also hears what was handled already, kept the same way.
 template <typename Element>
 void AddRouted(Element const& element, mux::RoutedEvent const& routed, Inspectable const& handler) {
+    RegisterKeepThread();
     element.AddHandler(routed, handler, true);
     auto weak = winrt::make_weak(element);
     KeptHandler kept;
@@ -113,6 +135,10 @@ void RunOutsideModal(mud::DispatcherQueue const& queue, std::shared_ptr<std::fun
 // waiting would hang the unload. True when the work ran.
 bool WaitForThreadWork(HANDLE done, DWORD threadId) {
     HANDLE thread = threadId ? OpenThread(SYNCHRONIZE, FALSE, threadId) : nullptr;
+    if (threadId && !thread) {
+        // The thread cannot be opened, so it is taken as gone: nothing would end an endless wait.
+        return WaitForSingleObject(done, 0) == WAIT_OBJECT_0;
+    }
     bool ran = false;
     for (;;) {
         HANDLE handles[2] = {done, thread};

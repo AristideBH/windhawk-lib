@@ -165,11 +165,10 @@ void FadeOutGhost(muxc::Canvas const& overlay, mux::FrameworkElement const& ghos
         auto timer = overlay.DispatcherQueue().CreateTimer();
         timer.Interval(std::chrono::milliseconds(130));
         timer.IsRepeating(false);
-        Keep(timer, timer.Tick(winrt::auto_revoke, [remove](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
+        StartHeldTimer(timer, [remove](mud::DispatcherQueueTimer const& sender) {
             sender.Stop();
             remove();
-        }));
-        timer.Start();
+        });
     } catch (...) {
         remove();
     }

@@ -8,21 +8,24 @@ int IslandBackgroundMode(int own) {
     return own < 0 ? g_backgroundMode.load() : own;
 }
 
-// Sets the backdrop of `source` and the background of `grid` for `mode`. False when what was asked could not be done yet (Explorer's
-// list colour is not there to sample): the background is the theme's meanwhile, and the caller asks again.
+// Sets the backdrop of `source` and the background of `grid` for `mode`. False when Explorer's list colour was wanted and could not
+// be sampled from `fileList`: the background is then the theme's. With `fallbackShown` that theme background is already there and is
+// not loaded again.
 bool IslandBackgroundApply(mux::Hosting::DesktopWindowXamlSource const& source, muxc::Panel const& grid, int mode,
-                           HWND topLevel) {
+                           HWND fileList, bool fallbackShown) {
     SetPanelBackdrop(source, mode);
     if (mode >= 2) {
         grid.Background(Brush(0, 0, 0, 0));
         return true;
     }
     if (mode == 0) {
-        HWND fileList = topLevel ? FindVisibleChild(topLevel, L"SHELLDLL_DefView") : nullptr;
         COLORREF sampled = fileList ? SampleListBackground(fileList) : CLR_INVALID;
         if (sampled != CLR_INVALID) {
             grid.Background(Brush(255, GetRValue(sampled), GetGValue(sampled), GetBValue(sampled)));
             return true;
+        }
+        if (fallbackShown) {
+            return false;
         }
     }
     grid.Background(LoadXaml(std::wstring(L"<Grid ") + kXamlNs + L" Background='{ThemeResource SolidBackgroundFillColorBaseBrush}'/>")
@@ -31,23 +34,31 @@ bool IslandBackgroundApply(mux::Hosting::DesktopWindowXamlSource const& source, 
     return mode != 0;
 }
 
-// On an island's tick: applies the background again when its mode or the theme changed since it was last set.
+// On an island's tick: applies the background again when its mode or the theme changed since it was last set. While the theme
+// fallback stands in for Explorer's list colour (`fallback`), sampling is tried again only when a list other than `failedList`
+// becomes visible.
 void IslandBackgroundTick(mux::Hosting::DesktopWindowXamlSource const& source, muxc::Panel const& grid, int mode, HWND topLevel,
-                          int* shownMode, bool* shownDark) {
+                          int* shownMode, bool* shownDark, bool* fallback, HWND* failedList) {
     if (!source || !grid) {
         return;
     }
     bool dark = IsDarkMode();
-    if (*shownMode == mode && (*shownDark == dark || mode >= 2)) {
+    bool same = *shownMode == mode && (*shownDark == dark || mode >= 2);
+    if (same && !*fallback) {
+        return;
+    }
+    HWND fileList = mode == 0 && topLevel ? FindVisibleChild(topLevel, L"SHELLDLL_DefView") : nullptr;
+    if (same && (!fileList || fileList == *failedList)) {
+        *failedList = fileList;  // Once no list is visible, the next one to show is tried.
         return;
     }
     try {
-        // Recorded only once it is applied: a failed apply, or a sample of Explorer's colour taken before its list is ready, is
-        // tried again on the next tick.
-        if (IslandBackgroundApply(source, grid, mode, topLevel)) {
-            *shownMode = mode;
-            *shownDark = dark;
-        }
+        // Recorded only once it is applied: a failed apply is tried again on the next tick.
+        bool sampled = IslandBackgroundApply(source, grid, mode, fileList, same);
+        *shownMode = mode;
+        *shownDark = dark;
+        *fallback = !sampled;
+        *failedList = sampled ? nullptr : fileList;
     } catch (...) {
         LogHresult(L"island background");
     }

@@ -1942,7 +1942,7 @@ void HarmonizeWidths(WindowState* state) {
     auto timer = state->queue.CreateTimer();
     timer.Interval(std::chrono::milliseconds(16));
     auto frames = std::make_shared<int>(0);
-    Keep(timer, timer.Tick(winrt::auto_revoke, [frames](mud::DispatcherQueueTimer const& sender, Inspectable const&) {
+    StartHeldTimer(timer, [frames](mud::DispatcherQueueTimer const& sender) {
         WindowState* state = StateForThisThread(false);
         if (!state || !state->on) {
             sender.Stop();
@@ -1961,8 +1961,7 @@ void HarmonizeWidths(WindowState* state) {
             }
             UpdatePill(state, false);
         }
-    }));
-    timer.Start();
+    });
     Wh_Log(L"widths harmonized to %d across %d columns", (int)target, (int)state->columns.size());
 }
 

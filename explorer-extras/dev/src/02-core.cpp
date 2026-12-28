@@ -254,8 +254,18 @@ COLORREF SampleListBackground(HWND fileList) {
         return CLR_INVALID;
     }
     HDC screen = GetDC(nullptr);
+    if (!screen) {
+        return CLR_INVALID;
+    }
     HDC memory = CreateCompatibleDC(screen);
-    HBITMAP bitmap = CreateCompatibleBitmap(screen, width, height);
+    HBITMAP bitmap = memory ? CreateCompatibleBitmap(screen, width, height) : nullptr;
+    if (!bitmap) {
+        if (memory) {
+            DeleteDC(memory);
+        }
+        ReleaseDC(nullptr, screen);
+        return CLR_INVALID;
+    }
     HGDIOBJ old = SelectObject(memory, bitmap);
     COLORREF result = CLR_INVALID;
     if (PrintWindow(fileList, memory, 0x2 /* PW_RENDERFULLCONTENT */)) {
