@@ -184,6 +184,7 @@ BOOL Wh_ModInit() {
     TagsUiSelfTest();
     TagResultsSelfTest();
     HomeSelfTest();
+    StartModThread([]() { ClickTraceRun(); });
     TagIndexStart();  // The debug build runs the index for real (the release build starts it with the sidebar, Task 4).
 #endif
 

@@ -679,7 +679,7 @@
       "type": "bool",
       "default": true,
       "name": "Network widget",
-      "description": "Cards of the mapped network drives and network locations. Sections hidden from the page itself come back from its Sections list.",
+      "description": "Cards of the mapped network drives and network locations. Hidden on the page at first, until you show it from the Sections list of the page.",
       "needs": "now"
     },
     {
@@ -697,7 +697,7 @@
       "type": "bool",
       "default": true,
       "name": "Recent files widget",
-      "description": "The files opened lately, from Windows' Recent folder.",
+      "description": "The files opened lately, from Windows' Recent folder. Hidden on the page at first, until you show it from the Sections list of the page.",
       "needs": "now"
     },
     {

@@ -26,6 +26,7 @@ struct HomeSection {
     muxc::VariableSizedWrapGrid wrap{nullptr};  // The cards, when the section has them.
     double cardWidth = 0;  // The narrowest a card may be.
     int cards = 0;
+    bool share = false;  // Fewer cards than would fit: they share the row (not the Quick access ones).
     std::vector<HomeZone> zones;
     std::wstring signature;  // What the body was last made from.
     bool loading = false;

@@ -38,10 +38,16 @@ void HomeSelfTest() {
     check(HomeOrderStep(plain, 3, -1, notNetwork) == 1, L"a hidden section is stepped over");
     check(HomeOrderStep(plain, 0, -1, notNetwork) == -1, L"nothing above the first");
     check(HomeOrderStep(plain, 4, 1, notNetwork) == -1, L"nothing below the last");
-    check(HomeHiddenFrom({}, false) == 0, L"nothing is hidden at first");
-    check(HomeHiddenFrom({}, true) == (1u << kHomeNetwork), L"an earlier Disable of Network is kept");
-    check(HomeHiddenFrom({L"recent", L"bogus", L"recent"}, false) == (1u << kHomeRecent), L"unknown and repeated hidden ids");
-    check(HomeHiddenFrom(HomeHiddenIds(0x1F), false) == 0x1F && HomeHiddenIds(0).empty(), L"the hidden list is read back");
+    check(HomeColumnCount(9, 7, false) == 5, L"9 cards in room for 7 make 5 + 4");
+    check(HomeColumnCount(8, 7, false) == 4 && HomeColumnCount(15, 7, false) == 5, L"a short last row is balanced");
+    check(HomeColumnCount(10, 7, false) == 7 && HomeColumnCount(14, 7, false) == 7, L"a fuller last row is left");
+    check(HomeColumnCount(3, 2, true) == 2 && HomeColumnCount(4, 3, true) == 2, L"narrow windows");
+    check(HomeColumnCount(2, 7, false) == 7 && HomeColumnCount(2, 7, true) == 2 && HomeColumnCount(1, 7, true) == 2, L"one row");
+    check(HomeColumnCount(5, 0, false) == 1 && HomeColumnCount(0, 4, true) == 4, L"no room, no card");
+    check(HomeHiddenFrom({}, false) == (1u << kHomeNetwork | 1u << kHomeRecent), L"Network and Recent are hidden at first");
+    check(HomeHiddenFrom({}, true) == 0, L"an empty saved list shows everything");
+    check(HomeHiddenFrom({L"recent", L"bogus", L"recent"}, true) == (1u << kHomeRecent), L"unknown and repeated hidden ids");
+    check(HomeHiddenFrom(HomeHiddenIds(0x1F), true) == 0x1F && HomeHiddenIds(0).empty(), L"the hidden list is read back");
     check(HomeHiddenIds(1u << kHomeDrives) == std::vector<std::wstring>({L"drives"}), L"the hidden list holds ids");
     if (ok) {
         Wh_Log(L"HOME SELFTEST pass");

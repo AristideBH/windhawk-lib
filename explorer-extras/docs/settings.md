@@ -117,9 +117,9 @@ This file is generated from `settings.schema.json` by `docs/make-settings-doc.py
 | Home background | Same as the Columns panel | Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer. |
 | Quick access widget | on | Cards of the folders pinned to Quick access. |
 | Drives widget | on | Cards of the fixed and removable drives, with their free space. |
-| Network widget | on | Cards of the mapped network drives and network locations. Sections hidden from the page itself come back from its Sections list. |
+| Network widget | on | Cards of the mapped network drives and network locations. Hidden on the page at first, until you show it from the Sections list of the page. |
 | Tags widget | on | A card for each tag with a preview of its files. Hidden while labels are off. |
-| Recent files widget | on | The files opened lately, from Windows' Recent folder. |
+| Recent files widget | on | The files opened lately, from Windows' Recent folder. Hidden on the page at first, until you show it from the Sections list of the page. |
 | Card density | Normal | Compact makes the cards and rows smaller. |
 | Recent files shown | 12 | How many files the Recent files widget lists. (5 to 50) |
 | Files shown per tag card | 6 | How many files each tag card previews. (0 to 20) |

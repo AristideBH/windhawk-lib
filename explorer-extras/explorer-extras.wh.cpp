@@ -2,7 +2,7 @@
 // @id              explorer-extras
 // @name            Explorer Extras
 // @description     Additions for File Explorer, one switch per feature: Columns (Miller columns), a details and preview pane (PDF, text, Markdown, images, video, sound), colour labels (tags) on files and folders, and a sidebar of favorites, locations and tags.
-// @version         1.2.4
+// @version         1.2.5
 // @author          AristideBH
 // @github          https://github.com/AristideBH
 // @donateUrl       https://ko-fi.com/aristidebh
@@ -22,7 +22,7 @@
 
 A 40-second tour is at the top of the project page: https://github.com/AristideBH/windhawk-lib/tree/main/explorer-extras#readme
 
-Explorer Extras adds four independent features to File Explorer. Each has its own section and its own off switch on this page: turn on what you like, and the rest stays out of the way.
+Explorer Extras adds five independent features to File Explorer. Each has its own section and its own off switch on this page: turn on what you like, and the rest stays out of the way.
 
 ## Columns
 
@@ -303,13 +303,13 @@ If you like it, you can support the work on Ko-fi: https://ko-fi.com/aristidebh
     $description: Cards of the fixed and removable drives, with their free space.
   - homeShowNetwork: true
     $name: Network widget
-    $description: Cards of the mapped network drives and network locations. Sections hidden from the page itself come back from its Sections list.
+    $description: Cards of the mapped network drives and network locations. Hidden on the page at first, until you show it from the Sections list of the page.
   - homeShowTags: true
     $name: Tags widget
     $description: A card for each tag with a preview of its files. Hidden while labels are off.
   - homeShowRecent: true
     $name: Recent files widget
-    $description: The files opened lately, from Windows' Recent folder.
+    $description: The files opened lately, from Windows' Recent folder. Hidden on the page at first, until you show it from the Sections list of the page.
   - homeDensity: normal
     $name: Card density
     $description: Compact makes the cards and rows smaller.
@@ -33055,6 +33055,7 @@ struct HomeSection {
     muxc::VariableSizedWrapGrid wrap{nullptr};  // The cards, when the section has them.
     double cardWidth = 0;  // The narrowest a card may be.
     int cards = 0;
+    bool share = false;  // Fewer cards than would fit: they share the row (not the Quick access ones).
     std::vector<HomeZone> zones;
     std::wstring signature;  // What the body was last made from.
     bool loading = false;
@@ -33459,8 +33460,9 @@ void HomeSetSectionCollapsed(std::wstring const& id, bool collapsed) {
 }
 
 // The sections the user hid from the page's own menus, a bit per section. Stored as a list of ids, like the order.
-unsigned HomeHiddenFrom(std::vector<std::wstring> const& saved, bool networkDisabled) {
-    unsigned hidden = networkDisabled ? 1u << kHomeNetwork : 0;
+// With no saved list (nothing was ever hidden or shown from the page), Network and Recent start hidden.
+unsigned HomeHiddenFrom(std::vector<std::wstring> const& saved, bool hasList) {
+    unsigned hidden = hasList ? 0 : 1u << kHomeNetwork | 1u << kHomeRecent;
     for (auto const& id : saved) {
         for (int i = 0; i < kHomeSections; i++) {
             if (id == kHomeSectionIds[i]) {
@@ -33481,20 +33483,16 @@ std::vector<std::wstring> HomeHiddenIds(unsigned hidden) {
     return ids;
 }
 
-// What 1.2.3 and earlier wrote for the Network banner's Disable: still read, and dropped at the next change of the list.
-std::wstring HomeNetworkHiddenValue() {
-    return ModUserValue(L"home.network.hidden");
-}
-
 unsigned HomeHidden() {
-    return HomeHiddenFrom(ModListLoad(L"home.hidden"), Wh_GetIntValue(HomeNetworkHiddenValue().c_str(), 0) != 0);
+    // An empty saved list is a choice too (everything shown), so the list's presence is asked apart from its items.
+    bool hasList = Wh_GetIntValue((ModUserValue(L"home.hidden") + L".count").c_str(), -1) >= 0;
+    return HomeHiddenFrom(ModListLoad(L"home.hidden"), hasList);
 }
 
 void HomeStoreHidden(int section, bool hide) {
     unsigned hidden = HomeHidden();
     hidden = hide ? hidden | (1u << section) : hidden & ~(1u << section);
     ModListSave(L"home.hidden", HomeHiddenIds(hidden));
-    Wh_DeleteValue(HomeNetworkHiddenValue().c_str());
 }
 
 // Windhawk's settings have the last word: a section they switch off cannot be shown from the page.
@@ -33953,6 +33951,20 @@ muxc::TextBlock HomeText(std::wstring const& text, double size, bool semibold, b
     return block;
 }
 
+// A card's name: up to `lines` lines, then an ellipsis. A word wider than the card breaks rather than being cut off.
+muxc::TextBlock HomeName(std::wstring const& text, double size, int lines) {
+    auto block = HomeText(text, size, false, false);
+    if (lines > 1) {
+        block.TextWrapping(mux::TextWrapping::Wrap);
+        block.MaxLines(lines);
+    }
+    return block;
+}
+
+void HomeNameTip(muxc::Button const& button, std::wstring const& name) {
+    muxc::ToolTipService::SetToolTip(button, winrt::box_value(winrt::hstring{name}));
+}
+
 mux::FrameworkElement HomeImage(HomeEntry const& entry, double size) {
     muxc::Image image;
     image.Width(size);
@@ -34013,6 +34025,23 @@ muxc::VariableSizedWrapGrid HomeWrap(double width, double height) {
     return wrap;
 }
 
+// How many columns a grid of `cards` uses when `fit` of them fit in a row. A last row of one or two cards is avoided: the same
+// number of rows, filled evenly. With `share`, a few cards take the whole row between them (two at least).
+int HomeColumnCount(int cards, int fit, bool share) {
+    int columns = std::max(1, fit);
+    if (share && cards > 0) {
+        columns = std::min(columns, std::max(cards, 2));
+    }
+    if (cards > columns) {
+        int last = cards % columns;
+        if (last == 1 || last == 2) {
+            int rows = (cards + columns - 1) / columns;
+            columns = (cards + rows - 1) / rows;
+        }
+    }
+    return columns;
+}
+
 // Shares the section's width between as many cards as fit. `width` is the section body's: it does not depend on the cards, so
 // this cannot feed itself.
 void HomeFitCards(HomeSection& section, double width) {
@@ -34020,12 +34049,9 @@ void HomeFitCards(HomeSection& section, double width) {
         return;
     }
     double room = width + 8;
-    int columns = std::max(1, (int)(room / (section.cardWidth + 8)));
-    if (section.cards > 0) {
-        columns = std::min(columns, std::max(section.cards, 2));
-    }
+    int columns = HomeColumnCount(section.cards, (int)(room / (section.cardWidth + 8)), section.share);
     double cell = std::floor(room / columns);
-    if (std::fabs(section.wrap.ItemWidth() - cell) >= 1) {
+    if (std::fabs(section.wrap.ItemWidth() - cell) >= 1 || section.wrap.MaximumRowsOrColumns() != columns) {
         section.wrap.ItemWidth(cell);
         section.wrap.MaximumRowsOrColumns(columns);
     }
@@ -34045,11 +34071,12 @@ muxc::Button HomePinCard(WindowState* state, HomeEntry const& entry, std::wstrin
     muxc::StackPanel stack;
     stack.VerticalAlignment(mux::VerticalAlignment::Center);
     stack.Spacing(6);
-    auto image = HomeImage(entry, compact ? 24 : 32);
+    auto image = HomeImage(entry, compact ? 28 : 40);
     image.HorizontalAlignment(mux::HorizontalAlignment::Center);
     stack.Children().Append(image);
-    auto name = HomeText(entry.name, 12, false, false);
+    auto name = HomeName(entry.name, 12, 2);
     name.HorizontalAlignment(mux::HorizontalAlignment::Center);
+    name.TextAlignment(mux::TextAlignment::Center);
     stack.Children().Append(name);
     grid.Children().Append(stack);
     auto pin = SidebarGlyph(L"\uE718", 10);
@@ -34057,6 +34084,7 @@ muxc::Button HomePinCard(WindowState* state, HomeEntry const& entry, std::wstrin
     pin.VerticalAlignment(mux::VerticalAlignment::Top);
     grid.Children().Append(pin);
     button.Content(grid);
+    HomeNameTip(button, entry.name);
     HomeWire(state, button, entry, key, doubleClick);
     return button;
 }
@@ -34079,7 +34107,7 @@ muxc::Button HomeDriveCard(WindowState* state, HomeEntry const& entry, std::wstr
     muxc::StackPanel stack;
     stack.VerticalAlignment(mux::VerticalAlignment::Center);
     stack.Spacing(4);
-    stack.Children().Append(HomeText(entry.name, 13, false, false));
+    stack.Children().Append(HomeName(entry.name, 13, entry.total && g_homeDensity == 1 ? 1 : 2));
     if (entry.total) {
         muxc::ProgressBar bar;
         bar.Minimum(0);
@@ -34095,6 +34123,7 @@ muxc::Button HomeDriveCard(WindowState* state, HomeEntry const& entry, std::wstr
     muxc::Grid::SetColumn(stack, 1);
     grid.Children().Append(stack);
     button.Content(grid);
+    HomeNameTip(button, entry.name);
     HomeWire(state, button, entry, key, doubleClick);
     return button;
 }
@@ -34177,6 +34206,7 @@ mux::UIElement HomeTagCard(WindowState* state, HomeTag const& tag, bool doubleCl
     line.Children().Append(label);
     line.Children().Append(HomeText(std::to_wstring(tag.count), 12, false, true));
     title.Content(line);
+    HomeNameTip(title, name);
     Keep(title, title.Click(winrt::auto_revoke, show));
     header.Children().Append(title);
     auto all = HomeButton(L"HomeTagAll." + name, false);
@@ -34252,6 +34282,7 @@ void HomeRender(WindowState* state, HomePanel* panel, int index, HomeData const&
         section.wrap = wrap;
         section.cardWidth = 280;
         section.cards = (int)data.tags.size();
+        section.share = true;
         HomeFitCards(section, section.body.ActualWidth());
         section.body.Children().Append(wrap);
         return;
@@ -34267,7 +34298,7 @@ void HomeRender(WindowState* state, HomePanel* panel, int index, HomeData const&
         return;
     }
     bool pins = index == kHomeQuickAccess;
-    auto wrap = pins ? HomeWrap(compact ? 96 : 116, compact ? 72 : 92) : HomeWrap(compact ? 220 : 260, compact ? 68 : 80);
+    auto wrap = pins ? HomeWrap(compact ? 108 : 132, compact ? 88 : 108) : HomeWrap(compact ? 220 : 260, compact ? 68 : 80);
     for (auto const& entry : data.items) {
         auto card = pins ? HomePinCard(state, entry, prefix + entry.path, doubleClick, compact)
                          : HomeDriveCard(state, entry, prefix + entry.path, doubleClick);
@@ -34276,7 +34307,8 @@ void HomeRender(WindowState* state, HomePanel* panel, int index, HomeData const&
     }
     section.wrap = wrap;
     section.cardWidth = wrap.ItemWidth() - 8;
-    section.cards = pins ? 0 : (int)data.items.size();  // Pins keep their size; drive cards share the row.
+    section.cards = (int)data.items.size();
+    section.share = !pins;  // A few pins keep their size.
     HomeFitCards(section, section.body.ActualWidth());
     section.body.Children().Append(wrap);
 }
@@ -34296,15 +34328,16 @@ void HomeLoad(WindowState* state, HomePanel* panel, int index) {
     } catch (...) {
     }
     int large = (int)std::lround(32.0 * scale), small = (int)std::lround(16.0 * scale);
+    int pinSide = (int)std::lround((g_homeDensity == 1 ? 28.0 : 40.0) * scale);  // The Quick access cards' bigger icons.
     size_t recentLimit = (size_t)g_homeRecentLimit, tagLimit = (size_t)g_homeTagPreviewLimit;
     unsigned generation = panel->generation;
     mud::DispatcherQueue queue = state->queue;
-    section.loading = StartModThread([state, queue, generation, index, large, small, recentLimit, tagLimit]() {
+    section.loading = StartModThread([state, queue, generation, index, large, small, pinSide, recentLimit, tagLimit]() {
         HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         auto data = std::make_shared<HomeData>();
         try {
             if (index == kHomeQuickAccess) {
-                HomeReadQuickAccess(data.get(), large);
+                HomeReadQuickAccess(data.get(), pinSide);
             } else if (index == kHomeDrives) {
                 HomeReadDrives(data.get(), large, false);
             } else if (index == kHomeNetwork) {

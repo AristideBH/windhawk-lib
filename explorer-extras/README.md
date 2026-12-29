@@ -6,7 +6,7 @@
 
 *A 40-second tour. If the video does not play here, [watch it directly](https://github.com/AristideBH/windhawk-lib/raw/main/explorer-extras/assets/captures/hero.mp4).*
 
-Explorer Extras is a [Windhawk](https://windhawk.net) mod. It adds four independent features to File Explorer. Each has its own section and its own off switch on the mod's page in Windhawk: turn on what you like, and the rest stays out of the way.
+Explorer Extras is a [Windhawk](https://windhawk.net) mod. It adds five independent features to File Explorer. Each has its own section and its own off switch on the mod's page in Windhawk: turn on what you like, and the rest stays out of the way.
 
 | Feature | In one line |
 | --- | --- |
@@ -74,7 +74,7 @@ More in [`docs/sidebar.md`](docs/sidebar.md).
 Off by default. Turn on **Replace the Home page** in the settings.
 
 - **Five sections.** Quick access, Drives with their free space, Network, Tags with a preview of each tag's files, and Recent files. Each one collapses, and each can be switched off.
-- **Your choice.** Hide a section from its menu, and bring it back from the **Sections** list (in that menu, or a right-click on the empty background). A section switched off in the settings stays off.
+- **Your choice.** Hide a section from its menu, and bring it back from the **Sections** list (in that menu, or a right-click on the empty background). Network and Recent files are hidden at first. A section switched off in the settings stays off.
 - **Your order.** Drag a section's header, or use **Move up** and **Move down** in its menu.
 - **Drag and drop.** A folder onto Quick access pins it, files onto a tag card get that tag, and files onto a folder or drive card are copied or moved as in Explorer.
 - **Menus.** Right-click for Explorer's own menu, with **Unpin from Quick access** and **Eject**. A tag has Open, Rename, Colour and Delete.

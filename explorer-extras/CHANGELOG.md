@@ -2,6 +2,14 @@
 
 Versions are the `@version` of the mod. The newest is first. Dates are when the version was tested by the author.
 
+## 1.2.5 (2026-12-29)
+
+- Home page: the Network and Recent files sections are hidden at first. Show them from the **Sections** list. A choice already made from that list is kept.
+- Home page: a grid of cards no longer ends on a row of one or two: it uses fewer, wider columns.
+- Home page: long names on cards wrap to two lines, and the whole name is in a tooltip.
+- Home page: Quick access cards and their icons are a bit bigger.
+- Test build only: a `CLICKTRACE` log of what is under the cursor when the mouse button goes down over an Explorer window, for the report of clicks not reaching a window's content.
+
 ## 1.2.4 (2026-12-29)
 
 - Home sections can be hidden and shown from the page: **Hide section** and a **Sections** list in each section's menu, the same list on a right-click of the empty background, and **Show sections** when everything is hidden. The Home column shares it.
