@@ -2,7 +2,7 @@
 // @id              explorer-extras
 // @name            Explorer Extras
 // @description     Additions for File Explorer, one switch per feature: Columns (Miller columns), a details and preview pane (PDF, text, Markdown, images, video, sound), colour labels (tags) on files and folders, and a sidebar of favorites, locations and tags.
-// @version         1.1.11
+// @version         1.2.4
 // @author          AristideBH
 // @github          https://github.com/AristideBH
 // @donateUrl       https://ko-fi.com/aristidebh
@@ -62,6 +62,12 @@ A sidebar in place of Explorer's navigation pane, off until you turn on **Replac
 - **Tag lists.** A tag opens every file that has it, across your local drives. Rename, recolour or delete a tag everywhere at once.
 - **Favorites are Quick access.** Sidebar Favorites are Explorer's own Quick access pins: a pin added or removed in the sidebar stays that way after the mod is disabled or removed.
 - **Background indexing.** With the sidebar on and **Show labels** enabled, the local fixed drives are indexed in the background (at most once a day) to list the files of each tag.
+
+## Home page
+
+Off by default. A Home page of widgets (Quick access, Drives, Network, Tags,
+Recent files) that you can reorder and hide, with drag and drop and right-click menus.
+With Columns, the same sections are the first column.
 
 ## Good to know
 
@@ -275,6 +281,48 @@ If you like it, you can support the work on Ko-fi: https://ko-fi.com/aristidebh
     $name: Tags shown in the sidebar
     $description: The most recently used tags the sidebar lists, View all shows the others. -1 lists every tag.
   $name: Sidebar
+- home:
+  - homeEnabled: false
+    $name: Replace the Home page
+    $description: Covers Explorer's Home page with widgets for Quick access, drives, the network, tags and recent files. This PC and folders stay as they are.
+  - homeBackground: same
+    $name: Home background
+    $description: Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer.
+    $options:
+    - same: Same as the Columns panel
+    - explorer: Explorer colour
+    - theme: Theme colour
+    - acrylic: Acrylic
+    - mica: Mica
+    - micaAlt: Mica Alt
+  - homeShowQuickAccess: true
+    $name: Quick access widget
+    $description: Cards of the folders pinned to Quick access.
+  - homeShowDrives: true
+    $name: Drives widget
+    $description: Cards of the fixed and removable drives, with their free space.
+  - homeShowNetwork: true
+    $name: Network widget
+    $description: Cards of the mapped network drives and network locations. Sections hidden from the page itself come back from its Sections list.
+  - homeShowTags: true
+    $name: Tags widget
+    $description: A card for each tag with a preview of its files. Hidden while labels are off.
+  - homeShowRecent: true
+    $name: Recent files widget
+    $description: The files opened lately, from Windows' Recent folder.
+  - homeDensity: normal
+    $name: Card density
+    $description: Compact makes the cards and rows smaller.
+    $options:
+    - normal: Normal
+    - compact: Compact
+  - homeRecentLimit: 12
+    $name: Recent files shown
+    $description: How many files the Recent files widget lists.
+  - homeTagPreviewLimit: 6
+    $name: Files shown per tag card
+    $description: How many files each tag card previews.
+  $name: Home page
 - limits:
   - maxItems: 5000
     $name: Maximum items per column
@@ -306,6 +354,7 @@ If you like it, you can support the work on Ko-fi: https://ko-fi.com/aristidebh
 #include <propsys.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <climits>
 #include <cmath>
@@ -486,6 +535,18 @@ std::atomic<bool> g_sidebarDrivesCollapsible{false};  // The Drives and devices 
 std::atomic<bool> g_sidebarDrivesFlat{false};         // Drives are listed flat, with no group.
 std::atomic<bool> g_sidebarHeaderHover{false};  // The section headers have a hover background.
 std::atomic<unsigned> g_sidebarSettingsVersion{0};  // Counts the changes of the sidebar's settings: a sidebar made earlier is made again.
+// The Home page (10k).
+std::atomic<bool> g_homeEnabled{false};
+std::atomic<int> g_homeBackground{-1};
+std::atomic<bool> g_homeShowQuickAccess{true};
+std::atomic<bool> g_homeShowDrives{true};
+std::atomic<bool> g_homeShowNetwork{true};
+std::atomic<bool> g_homeShowTags{true};
+std::atomic<bool> g_homeShowRecent{true};
+std::atomic<int> g_homeDensity{0};  // 0 normal, 1 compact.
+std::atomic<int> g_homeRecentLimit{12};
+std::atomic<int> g_homeTagPreviewLimit{6};
+std::atomic<unsigned> g_homeSettingsVersion{0};  // Counts the changes of the Home page's settings.
 std::atomic<bool> g_columnNotice{true};        // A notice in an empty column, and a spinner while one loads.
 std::atomic<bool> g_sidebarKeyboard{false};    // The keyboard stays in the sidebar after a click on a row.
 std::atomic<bool> g_sidebarShortcut{false};  // Ctrl+B shows and hides the navigation pane.
@@ -802,12 +863,40 @@ constexpr SettingInfo kSettings[] = {
     {L"sidebarDriveEject", L"sidebar.sidebarDriveEject", SettingKind::Bool, 0, L"", 0, 0, false},
     {L"sidebarTagsSort", L"sidebar.sidebarTagsSort", SettingKind::Enum, 0, L"recent", 0, 0, false},
     {L"sidebarRecentTags", L"sidebar.sidebarRecentTags", SettingKind::Int, 4, L"", -1, 50, false},
+    {L"homeEnabled", L"home.homeEnabled", SettingKind::Bool, 0, L"", 0, 0, false},
+    {L"homeBackground", L"home.homeBackground", SettingKind::Enum, 0, L"same", 0, 0, false},
+    {L"homeShowQuickAccess", L"home.homeShowQuickAccess", SettingKind::Bool, 1, L"", 0, 0, false},
+    {L"homeShowDrives", L"home.homeShowDrives", SettingKind::Bool, 1, L"", 0, 0, false},
+    {L"homeShowNetwork", L"home.homeShowNetwork", SettingKind::Bool, 1, L"", 0, 0, false},
+    {L"homeShowTags", L"home.homeShowTags", SettingKind::Bool, 1, L"", 0, 0, false},
+    {L"homeShowRecent", L"home.homeShowRecent", SettingKind::Bool, 1, L"", 0, 0, false},
+    {L"homeDensity", L"home.homeDensity", SettingKind::Enum, 0, L"normal", 0, 0, false},
+    {L"homeRecentLimit", L"home.homeRecentLimit", SettingKind::Int, 12, L"", 5, 50, false},
+    {L"homeTagPreviewLimit", L"home.homeTagPreviewLimit", SettingKind::Int, 6, L"", 0, 20, false},
     {L"maxItems", L"limits.maxItems", SettingKind::Int, 5000, L"", 50, 20000, true},
     {L"previewMaxMb", L"limits.previewMaxMb", SettingKind::Int, 60, L"", 1, 1024, false},
     {L"previewMaxMp", L"limits.previewMaxMp", SettingKind::Int, 40, L"", 4, 400, false},
 };
 
 constexpr StringInfo kStrings[] = {
+    {L"home.hide", L"Hide section"},
+    {L"home.sections", L"Sections"},
+    {L"home.showsections", L"Show sections"},
+    {L"home.moveup", L"Move up"},
+    {L"home.movedown", L"Move down"},
+    {L"home.loading", L"Loading\u2026"},
+    {L"home.quickaccess", L"Quick access"},
+    {L"home.drives", L"Drives"},
+    {L"home.network", L"Network"},
+    {L"home.tags", L"Tags"},
+    {L"home.recent", L"Recent files"},
+    {L"home.network.empty", L"No network drive or network location."},
+    {L"home.disable", L"Disable"},
+    {L"home.seeall", L"See all"},
+    {L"home.freeof", L"%ls free of %ls"},
+    {L"home.empty", L"Nothing to show"},
+    {L"home.indexing", L"Indexing\u2026"},
+    {L"home.notags", L"No tags yet"},
     {L"sidebar.favorites", L"Favorites"},
     {L"sidebar.locations", L"Locations"},
     {L"sidebar.tags", L"Tags"},
@@ -920,6 +1009,24 @@ constexpr StringInfo kStrings[] = {
 };
 
 constexpr StringInfo kStringsFr[] = {
+    {L"home.hide", L"Masquer la section"},
+    {L"home.sections", L"Sections"},
+    {L"home.showsections", L"Afficher des sections"},
+    {L"home.moveup", L"Monter"},
+    {L"home.movedown", L"Descendre"},
+    {L"home.loading", L"Chargement\u2026"},
+    {L"home.quickaccess", L"Acc\u00E8s rapide"},
+    {L"home.drives", L"Disques"},
+    {L"home.network", L"R\u00E9seau"},
+    {L"home.tags", L"\u00C9tiquettes"},
+    {L"home.recent", L"Fichiers r\u00E9cents"},
+    {L"home.network.empty", L"Aucun lecteur ni emplacement r\u00E9seau."},
+    {L"home.disable", L"D\u00E9sactiver"},
+    {L"home.seeall", L"Tout afficher"},
+    {L"home.freeof", L"%ls libres sur %ls"},
+    {L"home.empty", L"Rien \u00E0 afficher"},
+    {L"home.indexing", L"Indexation\u2026"},
+    {L"home.notags", L"Aucune \u00E9tiquette pour le moment"},
     {L"sidebar.favorites", L"Favoris"},
     {L"sidebar.locations", L"Emplacements"},
     {L"sidebar.tags", L"\u00C9tiquettes"},
@@ -5233,6 +5340,9 @@ struct Column {
     muxc::Border pill{nullptr};
     ULONGLONG hoverSince = 0;
     ULONG notifyId = 0;
+    int homeKind = 0;  // A list of the mod's own instead of a folder (10k4): 1 the Home sections, 2 a tag's files.
+    std::wstring homeTag;
+    std::shared_ptr<struct HomeColumn> homeColumn;
 };
 
 struct SiblingHook {
@@ -5489,6 +5599,7 @@ struct WindowState {
     bool sortMenuDone = false;  // The Sort and group menu has its handler (labels).
     struct TagViewPanel* tagView = nullptr;  // The list of the files of a tag over the file area, 10j4.
     struct SidebarPanel* sidebar = nullptr;  // The sidebar over this window's navigation pane, 10j.
+    struct HomePanel* home = nullptr;  // The Home page over the file area, 10k.
     struct DetailsPane* details = nullptr;  // The merged details pane of this window, 10d.  // The pause between a fade out and the removal of rows.
     // The pill that marks the active column, on a layer over the strip.
     muxc::Canvas overlay{nullptr};
@@ -5588,6 +5699,21 @@ void ReleaseDetails(WindowState* state);
 void StartSidebar(WindowState* state);    // 10j
 void ReleaseSidebar(WindowState* state);
 void AbandonSidebar(WindowState* state);
+void StartHome(WindowState* state);  // 10k
+void ReleaseHome(WindowState* state);
+void AbandonHome(WindowState* state);
+bool HomeCovering(WindowState* state);
+mux::FrameworkElement TagsFallbackAnchor(WindowState* state);  // 10k5
+void HomePromptRename(WindowState* state, std::wstring const& name, mux::FrameworkElement const& anchor);
+void TagsConfirmDelete(WindowState* state, std::wstring const& name, mux::FrameworkElement const& anchor);  // 10j3
+bool HomeIsHomeFolder(PCIDLIST_ABSOLUTE folder);
+bool HomeTabOnHome(WindowState* state);
+bool HomeColumnsFolder(PCIDLIST_ABSOLUTE folder);  // 10k4
+void HomeColumnAttach(WindowState* state, Column* column);
+void HomeColumnLoad(WindowState* state, Column* column);
+void HomeColumnsRefresh(WindowState* state);
+bool HomeColumnFocused(WindowState* state);
+bool HomeColumnSelectedPaths(WindowState* state, std::vector<std::wstring>* paths);
 
 std::mutex g_statesMutex;
 [[clang::no_destroy]] std::vector<std::unique_ptr<WindowState>> g_states;
@@ -6116,6 +6242,10 @@ void RequestLoad(WindowState* state, Column* column) {
     if (g_unloading) {
         return;
     }
+    if (column->homeKind) {
+        HomeColumnLoad(state, column);  // Not a shell listing.
+        return;
+    }
     if (!state->worker) {
         state->worker = CreateWorker();
     }
@@ -6548,6 +6678,9 @@ double FittedWidth(Column* column) {
 
 // Sets the column's width from its longest names, unless the user sized it.
 void FitWidth(Column* column) {
+    if (column->homeKind) {
+        return;  // No shell entries to measure.
+    }
     if (column->userSized) {
         return;
     }
@@ -7038,7 +7171,7 @@ void UpdateColumnNotice(Column* column) {
     bool show = false;
     bool spinning = false;
     const wchar_t* text = L"";
-    if (g_columnNotice) {
+    if (g_columnNotice && !column->homeKind) {  // The mod's own lists have their own notes (10k4).
         if (column->loading && !column->filled) {
             if (GetTickCount64() - column->loadStartedAt > 300) {  // A quick folder never flashes it.
                 show = true;
@@ -8147,17 +8280,24 @@ void HarmonizeWidths(WindowState* state) {
     Wh_Log(L"widths harmonized to %d across %d columns", (int)target, (int)state->columns.size());
 }
 
-void AddColumn(WindowState* state, Pidl folder, bool atFront = false, bool archive = false) {
+void AddColumn(WindowState* state, Pidl folder, bool atFront = false, bool archive = false, int homeKind = 0,
+               std::wstring const& homeTag = std::wstring()) {
     auto column = std::make_unique<Column>();
     column->folder = std::move(folder);
-    column->notifyId = WatchFolder(state->notifyWindow, column->folder.get());
+    // Home as the first column is a list of the mod's own (10k4).
+    column->homeKind = homeKind ? homeKind
+                       : (atFront || state->columns.empty()) && HomeColumnsFolder(column->folder.get()) ? 1 : 0;
+    column->homeTag = homeTag;
+    if (!column->homeKind) {
+        column->notifyId = WatchFolder(state->notifyWindow, column->folder.get());
+    }
 
     muxc::ListView list;
     // No fade or slide when rows come and go (a rename, a delete, a new folder): the list changes
     // at once, as Explorer's own does. The default transitions took a quarter of a second.
     list.ItemContainerTransitions(mux::Media::Animation::TransitionCollection());
-    list.Width(g_minWidth);
-    {
+    list.Width(column->homeKind ? std::clamp(240, g_minWidth.load(), g_maxWidth.load()) : g_minWidth.load());
+    if (column->homeKind != 2) {
         FolderMemory memory = GetFolderMemory(PathOf(column->folder.get()));
         if (memory.hasSpec) {
             column->spec = memory.spec;
@@ -8190,8 +8330,9 @@ void AddColumn(WindowState* state, Pidl folder, bool atFront = false, bool archi
     list.UseSystemFocusVisuals(false);
     list.FocusVisualPrimaryThickness(mux::Thickness{0, 0, 0, 0});
     list.FocusVisualSecondaryThickness(mux::Thickness{0, 0, 0, 0});
-    list.SelectionMode(muxc::ListViewSelectionMode::Extended);
+    list.SelectionMode(column->homeKind ? muxc::ListViewSelectionMode::Single : muxc::ListViewSelectionMode::Extended);
     list.Padding(mux::Thickness{5, 12, 10, 4});
+    if (!column->homeKind) {  // The handlers of a shell listing; the mod's own lists have theirs in 10k4.
     column->selectionToken = list.SelectionChanged(
         [](Inspectable const& sender,
            muxc::SelectionChangedEventArgs const&) {
@@ -8484,6 +8625,8 @@ void AddColumn(WindowState* state, Pidl folder, bool atFront = false, bool archi
             }
         });
 
+    }
+
     // The column's right edge: a separator line that can be dragged.
     muxc::Border line;
     line.Width(1);
@@ -8683,7 +8826,11 @@ void AddColumn(WindowState* state, Pidl folder, bool atFront = false, bool archi
         state->strip.Children().Append(cell);
         state->columns.push_back(std::move(column));
     }
-    RequestLoad(state, raw);
+    if (raw->homeKind) {
+        HomeColumnAttach(state, raw);
+    } else {
+        RequestLoad(state, raw);
+    }
 }
 
 // Selects `child` in a column without treating it as a click. Works whether
@@ -8846,6 +8993,11 @@ void RebuildFromExplorer(WindowState* state) {
     size_t old = state->columns.size();
     AddColumn(state, std::move(current), true);
     Column* fresh = state->columns[0].get();
+    if (fresh->homeKind) {
+        state->swapOld = old;  // No listing to wait for: the old columns go at once.
+        CompleteSwap(state);
+        return;
+    }
     if (fresh->cell) {
         fresh->cell.Visibility(mux::Visibility::Collapsed);
     }
@@ -9250,6 +9402,9 @@ void OnRowSelected(muxc::ListView const& list) {
             return;
         }
         Column* column = state->columns[columnIndex].get();
+        if (column->homeKind) {
+            return;  // The mod's own lists choose in 10k4.
+        }
         ShapeSelectionRuns(column, list);
         if (column->focusHeader >= 0) {
             SetHeaderFocus(column, list, -1);  // A row was chosen: the keyboard leaves the header.
@@ -14726,6 +14881,7 @@ void AbandonWindow(WindowState* state) {
     Wh_Log(L"window closed with the panel on, letting its objects go");
     AbandonDetails(state);
     AbandonSidebar(state);
+    AbandonHome(state);
     state->on = false;
     (void)state->context.release();  // Never destroyed, like the columns.
     (void)state->rename.release();
@@ -15039,6 +15195,9 @@ void SaveTabSnapshot(WindowState* state, HWND tab) {
     snapshot.tab = tab;
     snapshot.active = state->active;
     for (auto& column : state->columns) {
+        if (column->homeKind == 2) {
+            break;  // A tag's list is not kept with the tab.
+        }
         TabColumnSnapshot saved;
         saved.folder.reset(ILClone(column->folder.get()));
         if (column->selectedChild) {
@@ -15052,6 +15211,7 @@ void SaveTabSnapshot(WindowState* state, HWND tab) {
         }
         snapshot.columns.push_back(std::move(saved));
     }
+    snapshot.active = std::min(snapshot.active, (int)snapshot.columns.size() - 1);
     Wh_Log(L"tab left: %d column(s) kept", (int)snapshot.columns.size());
     state->tabSnapshots.push_back(std::move(snapshot));
 }
@@ -16223,7 +16383,7 @@ Pidl DragTargetFolder(Column* column, int entry) {
 // Whether the dragged items can be dropped there.
 bool DragTargetAllowed(WindowState* state, Column* column, int entry) {
     auto& d = state->drag;
-    if (!d.column) {
+    if (!d.column || column->homeKind) {
         return false;
     }
     if (entry >= 0) {
@@ -18084,7 +18244,7 @@ struct PanelDropTarget : IDropTarget {
             LogHresult(L"finding the drop target of a drop coming in");
         }
         Pidl target;
-        if (found && column) {
+        if (found && column && !column->homeKind) {
             target = DragTargetFolder(column, entry);
             if (!InboundTargetAllowed(state, column, entry, target)) {
                 target.reset();
@@ -18556,6 +18716,27 @@ void UncheckLayoutEntries(WindowState* state) {
     }
 }
 
+// On Home, with the mod's Home page, Explorer's layouts do nothing that can be seen: they are greyed, except the one in use
+// (or Details while Columns shows, so the user can still leave Columns from the View menu). Elsewhere they are all enabled again.
+void ViewMenuLayoutsForHome(WindowState* state) {
+    try {
+        auto menu = state->openingMenu.get();
+        if (!menu) {
+            return;
+        }
+        auto items = menu.Items();
+        bool home = g_homeEnabled && HomeTabOnHome(state);
+        bool columns = state->on && !state->softHidden;
+        for (uint32_t i = 0; i < 8 && i < items.Size(); i++) {
+            if (auto radio = items.GetAt(i).try_as<muxc::RadioMenuFlyoutItem>()) {
+                radio.IsEnabled(!home || (columns ? i == 5 : radio.IsChecked()));
+            }
+        }
+    } catch (...) {
+        LogHresult(L"the layouts of the View menu on Home");
+    }
+}
+
 // The View menu is about to open: its dots and texts are brought up to date.
 void ViewMenuOpening() {
     WindowState* state = StateForThisThread(false);
@@ -18580,6 +18761,7 @@ void ViewMenuOpening() {
     } catch (...) {
         LogHresult(L"ViewMenuOpening");
     }
+    ViewMenuLayoutsForHome(state);
     PaneMenuTexts(state, true);
 }
 void AddMenuEntry(WindowState* state, ItemsVector const& items) {
@@ -19371,6 +19553,7 @@ struct DetailsPane {
     bool previewReady = false;        // The handler has loaded.
     RECT appliedRect = {};
     muxc::Grid inner{nullptr};  // The content: fades a little at each change of selection.
+    bool blank = false;         // The Home column of Columns has the focus: the pane stays, empty.
     muxc::ScrollViewer scroller{nullptr};
     RECT rect = {};
     bool visible = false;
@@ -22763,7 +22946,7 @@ bool TagViewSelectedPaths(WindowState* state, std::vector<std::wstring>* paths);
 // area, its selected rows are the selection (the pane shows them as it shows the file view's).
 bool PaneReadSelection(WindowState* state, DetailsPane* pane, std::wstring* key) {
     std::vector<std::wstring> listed;
-    if (TagViewSelectedPaths(state, &listed)) {
+    if (TagViewSelectedPaths(state, &listed) || HomeColumnSelectedPaths(state, &listed)) {
         unsigned long long hash = 1469598103934665603ULL;
         for (auto const& path : listed) {
             for (wchar_t c : path) {
@@ -23043,6 +23226,14 @@ void PaneStep(WindowState* state, DetailsPane* pane) {
             }
         }
     }
+    if (HomeCovering(state)) {
+        // The Home page lies over the file area and over the pane: the pane is never shown on it. Explorer's own setting is
+        // not touched, so the pane is back as soon as the window leaves Home.
+        if (pane->visible) {
+            PaneHide(pane);
+        }
+        return;
+    }
     if (gone) {
         if (pane->visible) {
             if (!g_paneAnim) {
@@ -23103,6 +23294,22 @@ void PaneStep(WindowState* state, DetailsPane* pane) {
         pane->requestedKey.clear();
         pane->enter = true;
         Wh_Log(L"details pane: shown");
+    }
+    // Columns on Home with the first column focused: nothing is selected there for the pane to show.
+    bool blank = HomeColumnFocused(state);
+    if (blank != pane->blank && pane->inner) {
+        pane->blank = blank;
+        pane->inner.Visibility(blank ? mux::Visibility::Collapsed : mux::Visibility::Visible);
+        if (blank) {
+            PaneClosePreview(pane);
+        } else {
+            pane->shownKey.clear();
+            pane->requestedKey.clear();
+            pane->enter = true;
+        }
+    }
+    if (blank) {
+        return;
     }
     // The mouse over the preview gives it the keyboard focus (so that the wheel and the keys
     // scroll it); leaving takes the focus back to the file list.
@@ -30286,7 +30493,15 @@ void TagsShowFlyout(mux::FrameworkElement const& anchor, muxc::Flyout const& fly
     TagsClosePrompt();
     t_tagsFlyout = flyout;
     Keep(flyout, flyout.Closed(winrt::auto_revoke, [](Inspectable const&, Inspectable const&) { t_tagsFlyout = nullptr; }));
-    flyout.ShowAt(anchor);
+    if (anchor.ActualHeight() > 300) {
+        // A whole view as anchor (no sidebar to point at): near its top, inside it.
+        muxc::Primitives::FlyoutShowOptions options;
+        options.Position(winrt::Windows::Foundation::Point{(float)anchor.ActualWidth() / 2, 80});
+        options.Placement(muxc::Primitives::FlyoutPlacementMode::Bottom);
+        flyout.ShowAt(anchor, options);
+    } else {
+        flyout.ShowAt(anchor);
+    }
 }
 
 // Says that another change is still running. Queued: the caller is often the handler of what would lose the keyboard.
@@ -30295,7 +30510,7 @@ void TagsBusyNotice(WindowState* state) {
         return;
     }
     state->queue.TryEnqueue([state]() {
-        if (g_unloading || StateForThisThread(false) != state || !state->sidebar || !state->sidebar->host) {
+        if (g_unloading || StateForThisThread(false) != state) {
             return;
         }
         try {
@@ -30304,8 +30519,16 @@ void TagsBusyNotice(WindowState* state) {
             message.MaxWidth(190);
             muxc::Flyout flyout;
             flyout.Content(message);
-            auto anchor = state->sidebar->tagsBlock.try_as<mux::FrameworkElement>();
-            TagsShowFlyout(anchor ? anchor : mux::FrameworkElement(state->sidebar->host), flyout);
+            mux::FrameworkElement anchor{nullptr};
+            if (state->sidebar && state->sidebar->host) {
+                anchor = state->sidebar->tagsBlock.try_as<mux::FrameworkElement>();
+                anchor = anchor ? anchor : mux::FrameworkElement(state->sidebar->host);
+            } else {
+                anchor = TagsFallbackAnchor(state);
+            }
+            if (anchor) {
+                TagsShowFlyout(anchor, flyout);
+            }
         } catch (...) {
             LogHresult(L"the notice of a running tag change");
         }
@@ -30477,7 +30700,8 @@ std::function<std::wstring(std::wstring const&)> TagsNewAccept() {
 // `rename`, when given, is what Rename does (the list of tags edits the name in place); else the sidebar's name box.
 template <typename Items>
 void TagsMenuItemsFor(WindowState* state, Items items, TagDef const& tag, bool withOpen = false,
-                      std::function<void(std::wstring const&)> rename = nullptr) {
+                      std::function<void(std::wstring const&)> rename = nullptr,
+                      std::function<void(std::wstring const&)> erase = nullptr) {
     std::wstring name = tag.name;
     if (withOpen) {
         // The row's own menu starts with where it leads: Open, Open in new tab, then a line.
@@ -30539,7 +30763,13 @@ void TagsMenuItemsFor(WindowState* state, Items items, TagDef const& tag, bool w
 
     muxc::MenuFlyoutItem remove;
     remove.Text(Str(L"sidebar.tags.delete"));
-    Keep(remove, remove.Click(winrt::auto_revoke, [state, name](Inspectable const&, mux::RoutedEventArgs const&) { TagsDelete(state, name); }));
+    Keep(remove, remove.Click(winrt::auto_revoke, [state, name, erase](Inspectable const&, mux::RoutedEventArgs const&) {
+        if (erase) {
+            erase(name);
+        } else {
+            TagsDelete(state, name);
+        }
+    }));
     items.Append(remove);
 }
 
@@ -30600,11 +30830,15 @@ void TagsAddToItems(std::vector<std::wstring> const& paths, std::wstring const& 
 
 void TagsRename(WindowState* state, std::wstring const& oldName) {
     SidebarPanel* panel = state ? state->sidebar : nullptr;
-    if (!panel) {
+    if (!state) {
         return;
     }
     if (TagsJobRunning()) {
         TagsBusyNotice(state);
+        return;
+    }
+    if (!panel) {
+        HomePromptRename(state, oldName, TagsFallbackAnchor(state));
         return;
     }
     TagsStartEdit(state, oldName, TagsDefOf(oldName).colour, oldName, TagsRenameAccept(state, oldName));
@@ -30627,8 +30861,16 @@ void TagsRecolour(WindowState* state, std::wstring const& name, int colour) {
 
 // Asks first (with the number of files that have the tag), then runs the pass.
 void TagsDelete(WindowState* state, std::wstring const& name) {
-    SidebarPanel* panel = state ? state->sidebar : nullptr;
-    if (!panel) {
+    if (!state) {
+        return;
+    }
+    SidebarPanel* panel = state->sidebar;
+    TagsConfirmDelete(state, name, panel ? TagsAnchorFor(panel, name) : TagsFallbackAnchor(state));
+}
+
+// The question of Delete, over `anchor`.
+void TagsConfirmDelete(WindowState* state, std::wstring const& name, mux::FrameworkElement const& anchor) {
+    if (!anchor) {
         return;
     }
     size_t count = TagIndexCount(name);
@@ -30663,7 +30905,7 @@ void TagsDelete(WindowState* state, std::wstring const& name) {
         TagsRunJob(state, running, job, true);
     }));
     Keep(no, no.Click(winrt::auto_revoke, [](Inspectable const&, mux::RoutedEventArgs const&) { TagsClosePrompt(); }));
-    TagsShowFlyout(TagsAnchorFor(panel, name), flyout);
+    TagsShowFlyout(anchor, flyout);
 }
 
 // Opens a new tab (on Home) and shows the tag's list in it once the tab has settled on its folder: a list opened earlier would see the
@@ -32437,6 +32679,9 @@ void TagViewBuild(WindowState* state, TagViewPanel* view) {
 
 bool TagViewViewRect(WindowState* state, RECT* rect) {
     HWND view = FindVisibleChild(state->topLevel, L"SHELLDLL_DefView");
+    if (!view) {
+        view = FindVisibleChild(state->topLevel, L"FileExplorer_FolderViewIsland");  // Home, when it has no view window.
+    }
     if (!view || !GetWindowRect(view, rect)) {
         return false;
     }
@@ -32448,7 +32693,7 @@ bool TagViewViewRect(WindowState* state, RECT* rect) {
 // Opens the panel on the file area for a tag (or for the list of tags).
 void TagViewOpen(WindowState* state, bool tagsMode, std::wstring const& tag) {
     SidebarPanel* panel = state->sidebar;
-    if (!panel || !state->queue) {
+    if ((!panel && !state->home) || !state->queue) {  // The Home page opens a tag's list with no sidebar.
         return;
     }
     if (!state->tagView) {
@@ -32518,8 +32763,10 @@ void TagViewOpen(WindowState* state, bool tagsMode, std::wstring const& tag) {
         view->tabWalkAfter = 0;
         view->generation++;
         view->loading = false;
-        panel->viewKey = tagsMode ? std::wstring(L"tags") : L"tag." + tag;
-        panel->lastFolder.reset();
+        if (panel) {
+            panel->viewKey = tagsMode ? std::wstring(L"tags") : L"tag." + tag;
+            panel->lastFolder.reset();
+        }
         RECT rect{};
         if (TagViewViewRect(state, &rect)) {
             view->bridge.MoveAndResize(winrt::Windows::Graphics::RectInt32{rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top});
@@ -32780,6 +33027,2917 @@ void AbandonTagView(WindowState* state) {
 }
 // Sidebar, list of a tag's files: the self-test of its pure parts (debug build only): the rows made from what the index lists, and
 // how they sort. One log line: "TAG RESULTS SELFTEST pass" or "TAG RESULTS SELFTEST FAIL <what>".
+// The Home page of the mod (SPEC-home.md): an island over Explorer's file area while the active tab is on Home. Explorer's own
+// folder is never changed: the mod does not navigate to Home, it only covers it when the window is already there (so "Open File
+// Explorer to" and folder launches keep working). The widgets are in 10k1.
+
+constexpr int kHomeSections = 5;
+const wchar_t* const kHomeSectionIds[kHomeSections] = {L"quickaccess", L"drives", L"network", L"tags", L"recent"};
+enum HomeSectionIndex { kHomeQuickAccess, kHomeDrives, kHomeNetwork, kHomeTags, kHomeRecent };
+
+struct HomeData;  // 10k1: what a section shows, read on a thread of the mod.
+struct HomeEntry;
+
+// What a drag can be let go on (10k2).
+struct HomeZone {
+    enum Kind { Pin, Folder, Tag };
+    winrt::weak_ref<mux::FrameworkElement> element;
+    Kind kind = Folder;
+    std::shared_ptr<ITEMIDLIST> pidl;
+    std::wstring tag;
+};
+
+struct HomeSection {
+    muxc::StackPanel block{nullptr};
+    muxc::StackPanel body{nullptr};
+    muxc::Grid top{nullptr};  // The header row, as wide as the cards.
+    muxc::FontIcon chevron{nullptr};
+    muxc::VariableSizedWrapGrid wrap{nullptr};  // The cards, when the section has them.
+    double cardWidth = 0;  // The narrowest a card may be.
+    int cards = 0;
+    std::vector<HomeZone> zones;
+    std::wstring signature;  // What the body was last made from.
+    bool loading = false;
+    ULONGLONG loadedAt = 0;
+};
+
+struct HomePanel {
+    mud::DispatcherQueueTimer timer{nullptr};
+    winrt::event_token token{};
+    int tickMs = 60;
+    unsigned ticks = 0;
+    unsigned settingsVersion = 0;
+    unsigned generation = 0;  // Of the island: results read for an earlier one are dropped.
+    mux::Hosting::DesktopWindowXamlSource source{nullptr};
+    winrt::Microsoft::UI::Content::DesktopChildSiteBridge bridge{nullptr};
+    muxc::Grid root{nullptr};
+    HomeSection sections[kHomeSections];
+    RECT rect{};
+    bool shown = false;
+    int failures = 0;
+    int bgMode = -1;
+    bool bgDark = false;
+    bool bgFallback = false;
+    HWND bgFailedList = nullptr;
+    Pidl lastFolder;  // The folder last looked at, so its name is asked only when it changes.
+    bool onHome = false;
+    winrt::weak_ref<muxc::Button> selected;
+    std::wstring selectedKey;
+    ULONGLONG clickedAt = 0;
+    muxc::StackPanel stack{nullptr};  // Holds the sections, in the user's order.
+    muxc::Button reveal{nullptr};  // Shows when every section is hidden.
+    std::wstring orderShown;
+    ULONGLONG reloadAt = 0;  // Read again then: a command changed something.
+    IDropTarget* drop = nullptr;
+    HWND dropWindow = nullptr;
+    int dragSection = -1;  // The header the mouse is pressed on.
+    double dragStartY = 0;
+    bool dragging = false;
+    int dragTarget = -1;
+    ULONGLONG draggedAt = 0;  // The click of the release that ended a drag is not a click.
+};
+
+unsigned g_homeGenerations = 0;
+std::mutex g_homeGenerationMutex;
+
+void HomeBuildSections(WindowState* state, HomePanel* panel);  // 10k1.
+void HomeRefresh(WindowState* state, HomePanel* panel, bool all);
+void HomeApplyOrder(HomePanel* panel);
+void HomeRegisterDrop(HomePanel* panel);  // 10k2.
+void HomeRevokeDrop(HomePanel* panel);
+void HomeRefreshSoon(WindowState* state);  // 10k5.
+void HomeShowSection(WindowState* state, int section, bool show);
+void HomeSectionsMenu(mux::FrameworkElement const& anchor, winrt::Windows::Foundation::Point at);
+void HomeDropSection(WindowState* state, int section, int target);
+void HomeSectionMenu(int section, mux::FrameworkElement const& anchor);
+void HomeTagMenu(WindowState* state, std::wstring const& name, mux::FrameworkElement const& anchor,
+                 winrt::Windows::Foundation::Point at);
+void HomeItemMenu(WindowState* state, HomeEntry const& entry, bool pinned, mux::FrameworkElement const& anchor,
+                  winrt::Windows::Foundation::Point at, HWND host);
+
+// Explorer's Home, under the two names the shell knows it by.
+bool HomeIsHomeName(const wchar_t* parsing) {
+    return parsing && (_wcsicmp(parsing, L"::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}") == 0 ||
+                       _wcsicmp(parsing, L"::{679F85CB-0220-4080-B29B-5540CC05AAB6}") == 0);
+}
+
+bool HomeIsHomeFolder(PCIDLIST_ABSOLUTE folder) {
+    PWSTR parsing = nullptr;
+    if (!folder || FAILED(SHGetNameFromIDList(folder, SIGDN_DESKTOPABSOLUTEPARSING, &parsing)) || !parsing) {
+        return false;
+    }
+    bool home = HomeIsHomeName(parsing);
+    CoTaskMemFree(parsing);
+    return home;
+}
+
+bool HomeTabOnHome(WindowState* state) {
+    IShellBrowser* browser = BrowserOf(state->topLevel);
+    Pidl folder = browser ? CurrentFolder(browser) : Pidl();
+    return folder && HomeIsHomeFolder(folder.get());
+}
+
+bool HomeCovering(WindowState* state) {
+    return state && state->home && state->home->shown;
+}
+
+// Whether the Home page is to be over the file area right now.
+bool HomeWanted(WindowState* state, HomePanel* panel) {
+    if (!g_homeEnabled || IsIconic(state->topLevel)) {
+        return false;
+    }
+    if (state->on && state->bridge && IsWindowVisible((HWND)state->bridge.WindowId().Value)) {
+        return false;  // Columns is over the file area.
+    }
+    if (state->tagView && state->tagView->active && !state->tagView->tabHidden) {
+        return false;
+    }
+    IShellBrowser* browser = BrowserOf(state->topLevel);
+    Pidl folder = browser ? CurrentFolder(browser) : Pidl();
+    if (!folder) {
+        return false;
+    }
+    if (!panel->lastFolder || !ILIsEqual(folder.get(), panel->lastFolder.get())) {
+        panel->onHome = HomeIsHomeFolder(folder.get());
+        panel->lastFolder = std::move(folder);
+    }
+    return panel->onHome;
+}
+
+// Explorer's file area in the window's client coordinates, widened over its details pane, which is not shown on Home.
+bool HomeViewRect(WindowState* state, RECT* rect) {
+    HWND view = FindVisibleChild(state->topLevel, L"SHELLDLL_DefView");
+    if (!view) {
+        view = FindVisibleChild(state->topLevel, L"FileExplorer_FolderViewIsland");
+    }
+    if (view) {
+        if (!GetWindowRect(view, rect)) {
+            return false;
+        }
+    } else {
+        // No view window of either class: the tab, right of the navigation pane.
+        HWND tab = FindVisibleChild(state->topLevel, L"ShellTabWindowClass");
+        if (!tab || !GetWindowRect(tab, rect)) {
+            return false;
+        }
+        HWND tree = nullptr;
+        EnumChildWindows(state->topLevel, SidebarFindPaneProc, (LPARAM)&tree);
+        RECT pane;
+        if (tree && GetWindowRect(tree, &pane) && pane.right > rect->left && pane.right < rect->right) {
+            rect->left = pane.right;
+        }
+    }
+    HWND details = FindVisibleChild(state->topLevel, L"DetailsPaneHwndHostClass");
+    RECT side;
+    UINT dpi = GetDpiForWindow(state->topLevel);
+    LONG gap = MulDiv(24, dpi ? (int)dpi : 96, 96);
+    if (details && GetWindowRect(details, &side) && side.right > rect->right && side.left - rect->right <= gap &&
+        side.top < rect->bottom && side.bottom > rect->top) {
+        rect->right = side.right;
+    }
+    MapWindowPoints(nullptr, state->topLevel, (POINT*)rect, 2);
+    return rect->right > rect->left && rect->bottom > rect->top;
+}
+
+void HomeBuildIsland(WindowState* state, HomePanel* panel) {
+    auto root = LoadXaml(std::wstring(L"<Grid ") + kXamlNs + L" Background='{ThemeResource SolidBackgroundFillColorBaseBrush}'/>")
+                    .as<muxc::Grid>();
+    mux::Automation::AutomationProperties::SetAutomationId(root, L"ExplorerExtrasHome");
+    panel->root = root;
+    {
+        std::lock_guard<std::mutex> lock(g_homeGenerationMutex);
+        panel->generation = ++g_homeGenerations;
+    }
+    HomeBuildSections(state, panel);
+    mux::Hosting::DesktopWindowXamlSource source;
+    source.Initialize(winrt::Microsoft::UI::WindowId{(uint64_t)state->topLevel});
+    source.Content(root);
+    panel->source = source;
+    panel->bridge = source.SiteBridge();
+    panel->bgMode = -1;
+    IslandBackgroundTick(source, root, IslandBackgroundMode(g_homeBackground), state->topLevel, &panel->bgMode, &panel->bgDark,
+                         &panel->bgFallback, &panel->bgFailedList);
+    HomeRegisterDrop(panel);
+}
+
+void HomeDestroyIsland(HomePanel* panel) {
+    try {
+        HomeRevokeDrop(panel);
+        panel->shown = false;
+        panel->rect = RECT{};
+        panel->stack = nullptr;
+        panel->reveal = nullptr;
+        panel->orderShown.clear();
+        panel->dragSection = -1;
+        panel->dragging = false;
+        for (auto& section : panel->sections) {
+            section = HomeSection{};
+        }
+        panel->selected = {};
+        panel->selectedKey.clear();
+        if (panel->bridge) {
+            panel->bridge.Hide();
+        }
+        if (panel->source) {
+            panel->source.Content(nullptr);
+            panel->source.Close();
+        }
+        panel->bridge = nullptr;
+        panel->source = nullptr;
+        panel->root = nullptr;
+    } catch (...) {
+        LogHresult(L"releasing the Home page");
+    }
+}
+
+void HomeHide(HomePanel* panel) {
+    if (panel->shown && panel->bridge) {
+        panel->bridge.Hide();
+    }
+    panel->shown = false;
+}
+
+void HomeTick() {
+    if (g_unloading) {
+        return;
+    }
+    WindowState* state = StateForThisThread(false);
+    if (!state || !state->home || !state->topLevel || !IsWindow(state->topLevel)) {
+        return;
+    }
+    HomePanel* panel = state->home;
+    try {
+        panel->ticks++;
+        // With no sidebar, nobody else keeps the tag list that "See all" opened.
+        if (!state->sidebar && state->tagView) {
+            if (!g_labels) {
+                TagViewLeave(state);
+            }
+            TagViewTick(state);
+        }
+        if (panel->settingsVersion != g_homeSettingsVersion) {
+            panel->settingsVersion = g_homeSettingsVersion;
+            panel->failures = 0;
+            HomeDestroyIsland(panel);  // Made again below.
+            // A first column on Home is made again, as the mod's list or as the shell's.
+            if (state->on && !state->softHidden && !state->columns.empty() && HomeIsHomeFolder(state->columns[0]->folder.get())) {
+                state->building = true;
+                RemoveColumnsFrom(state, 0);
+                state->building = false;
+                RebuildFromExplorer(state);
+                SetActiveColumn(state, 0);
+            }
+        }
+        if (g_homeEnabled) {
+            HomeColumnsRefresh(state);
+        }
+        if (!g_homeEnabled) {
+            if (panel->source) {
+                HomeDestroyIsland(panel);
+            }
+            RetimeTick(panel->timer, &panel->tickMs, 500);
+            return;
+        }
+        RetimeTick(panel->timer, &panel->tickMs, TickIntervalMs(state->topLevel, false));
+        if (!HomeWanted(state, panel)) {
+            HomeHide(panel);
+            return;
+        }
+        RECT r{};
+        if (!HomeViewRect(state, &r)) {
+            HomeHide(panel);
+            return;
+        }
+        if (!panel->source) {
+            if (panel->failures >= 3) {
+                return;
+            }
+            panel->failures++;  // Stays counted if it throws.
+            HomeBuildIsland(state, panel);
+            panel->failures = 0;
+        }
+        bool appearing = !panel->shown;
+        HWND window = (HWND)panel->bridge.WindowId().Value;
+        if (appearing || memcmp(&r, &panel->rect, sizeof(r)) != 0) {
+            panel->bridge.MoveAndResize(winrt::Windows::Graphics::RectInt32{r.left, r.top, r.right - r.left, r.bottom - r.top});
+            panel->bridge.Show();
+            SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            panel->rect = r;
+            panel->shown = true;
+        } else if (window && GetWindow(window, GW_HWNDPREV)) {
+            SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);  // A tab made later covers it.
+        }
+        if (g_labels) {
+            TagIndexStart();  // Does nothing once started.
+        }
+        if (appearing || panel->ticks % 20 == 0) {
+            IslandBackgroundTick(panel->source, panel->root, IslandBackgroundMode(g_homeBackground), state->topLevel,
+                                 &panel->bgMode, &panel->bgDark, &panel->bgFallback, &panel->bgFailedList);
+        }
+        HomeRefresh(state, panel, appearing);
+    } catch (...) {
+        static int logged = 0;
+        if (logged++ < 5) {
+            LogHresult(L"the Home page's tick");
+        }
+    }
+}
+
+void StartHome(WindowState* state) {
+    if (state->home || !state->queue) {
+        return;
+    }
+    try {
+        auto* panel = new HomePanel();
+        panel->settingsVersion = g_homeSettingsVersion;
+        state->home = panel;
+        auto timer = state->queue.CreateTimer();
+        timer.Interval(std::chrono::milliseconds(60));
+        panel->token = timer.Tick([](mud::DispatcherQueueTimer const&, Inspectable const&) { HomeTick(); });
+        timer.Start();
+        panel->timer = timer;
+    } catch (...) {
+        LogHresult(L"StartHome");
+    }
+}
+
+// The mod unloads or the window goes: everything is released, on the window's thread.
+void ReleaseHome(WindowState* state) {
+    HomePanel* panel = state->home;
+    if (!panel) {
+        return;
+    }
+    state->home = nullptr;
+    if (!state->sidebar) {
+        ReleaseTagView(state);
+    }
+    try {
+        if (panel->timer) {
+            panel->timer.Stop();
+            panel->timer.Tick(panel->token);
+        }
+        panel->timer = nullptr;
+    } catch (...) {
+        LogHresult(L"stopping the Home page's timer");
+    }
+    HomeDestroyIsland(panel);
+    delete panel;
+}
+
+// The window closed: the objects are let go, never released (they belong to a window that is gone).
+void AbandonHome(WindowState* state) {
+    HomePanel* panel = state->home;
+    if (!panel) {
+        return;
+    }
+    state->home = nullptr;
+    if (!state->sidebar) {
+        AbandonTagView(state);
+    }
+    try {
+        if (panel->timer) {
+            panel->timer.Stop();
+            panel->timer.Tick(panel->token);
+        }
+    } catch (...) {
+    }
+    (void)winrt::detach_abi(panel->timer);
+    (void)winrt::detach_abi(panel->source);
+    (void)winrt::detach_abi(panel->bridge);
+    (void)winrt::detach_abi(panel->root);
+    (void)winrt::detach_abi(panel->stack);
+    (void)winrt::detach_abi(panel->reveal);
+    for (auto& section : panel->sections) {
+        (void)winrt::detach_abi(section.block);
+        (void)winrt::detach_abi(section.body);
+        (void)winrt::detach_abi(section.chevron);
+        (void)winrt::detach_abi(section.top);
+        (void)winrt::detach_abi(section.wrap);
+    }
+    // The panel itself is leaked on purpose, like the sidebar's.
+}
+
+// The five widgets of the Home page (10k): Quick access, Drives, Network, Tags and Recent files. What they show is read on
+// threads of the mod, never on the window's thread, and a section is made again only when what it shows changed.
+
+struct HomeEntry {
+    std::wstring name;
+    std::wstring detail;  // The folder of a file.
+    std::wstring path;
+    std::shared_ptr<ITEMIDLIST> pidl;
+    std::shared_ptr<IconBits> icon;
+    ULONGLONG total = 0;  // A drive's size, 0 when not known.
+    ULONGLONG free = 0;
+    bool folder = true;  // Opened in this window; otherwise the file is opened with its program.
+};
+
+struct HomeTag {
+    std::wstring name;
+    int colour = 0;
+    size_t count = 0;
+    std::vector<HomeEntry> files;
+};
+
+struct HomeData {
+    std::vector<HomeEntry> items;
+    std::vector<HomeTag> tags;
+    bool indexing = false;
+};
+
+// ---- Per-user state ----
+
+std::wstring HomeCollapsedValue(std::wstring const& id) {
+    return ModUserValue(L"home.collapsed." + id);
+}
+
+bool HomeSectionCollapsed(std::wstring const& id) {
+    return Wh_GetIntValue(HomeCollapsedValue(id).c_str(), 0) != 0;
+}
+
+void HomeSetSectionCollapsed(std::wstring const& id, bool collapsed) {
+    Wh_SetIntValue(HomeCollapsedValue(id).c_str(), collapsed ? 1 : 0);
+}
+
+// The sections the user hid from the page's own menus, a bit per section. Stored as a list of ids, like the order.
+unsigned HomeHiddenFrom(std::vector<std::wstring> const& saved, bool networkDisabled) {
+    unsigned hidden = networkDisabled ? 1u << kHomeNetwork : 0;
+    for (auto const& id : saved) {
+        for (int i = 0; i < kHomeSections; i++) {
+            if (id == kHomeSectionIds[i]) {
+                hidden |= 1u << i;
+            }
+        }
+    }
+    return hidden;
+}
+
+std::vector<std::wstring> HomeHiddenIds(unsigned hidden) {
+    std::vector<std::wstring> ids;
+    for (int i = 0; i < kHomeSections; i++) {
+        if (hidden & (1u << i)) {
+            ids.push_back(kHomeSectionIds[i]);
+        }
+    }
+    return ids;
+}
+
+// What 1.2.3 and earlier wrote for the Network banner's Disable: still read, and dropped at the next change of the list.
+std::wstring HomeNetworkHiddenValue() {
+    return ModUserValue(L"home.network.hidden");
+}
+
+unsigned HomeHidden() {
+    return HomeHiddenFrom(ModListLoad(L"home.hidden"), Wh_GetIntValue(HomeNetworkHiddenValue().c_str(), 0) != 0);
+}
+
+void HomeStoreHidden(int section, bool hide) {
+    unsigned hidden = HomeHidden();
+    hidden = hide ? hidden | (1u << section) : hidden & ~(1u << section);
+    ModListSave(L"home.hidden", HomeHiddenIds(hidden));
+    Wh_DeleteValue(HomeNetworkHiddenValue().c_str());
+}
+
+// Windhawk's settings have the last word: a section they switch off cannot be shown from the page.
+bool HomeSectionAllowed(int index) {
+    switch (index) {
+        case kHomeQuickAccess:
+            return g_homeShowQuickAccess;
+        case kHomeDrives:
+            return g_homeShowDrives;
+        case kHomeNetwork:
+            return g_homeShowNetwork;
+        case kHomeTags:
+            return g_homeShowTags && g_labels;
+        default:
+            return g_homeShowRecent;
+    }
+}
+
+bool HomeSectionWanted(int index) {
+    return HomeSectionAllowed(index) && !(HomeHidden() & (1u << index));
+}
+
+bool HomeAnySectionWanted() {
+    for (int i = 0; i < kHomeSections; i++) {
+        if (HomeSectionWanted(i)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- The order of the sections ----
+
+// The saved ids first (each once, unknown ones ignored), then the sections that are not in the list, in their own order.
+std::vector<int> HomeOrderFrom(std::vector<std::wstring> const& saved) {
+    std::vector<int> order;
+    auto add = [&](int section) {
+        if (std::find(order.begin(), order.end(), section) == order.end()) {
+            order.push_back(section);
+        }
+    };
+    for (auto const& id : saved) {
+        for (int i = 0; i < kHomeSections; i++) {
+            if (id == kHomeSectionIds[i]) {
+                add(i);
+            }
+        }
+    }
+    for (int i = 0; i < kHomeSections; i++) {
+        add(i);
+    }
+    return order;
+}
+
+// `section` taken out and put at place `to`.
+std::vector<int> HomeOrderMoved(std::vector<int> order, int section, int to) {
+    auto from = std::find(order.begin(), order.end(), section);
+    if (from == order.end() || to < 0 || to >= (int)order.size()) {
+        return order;
+    }
+    order.erase(from);
+    order.insert(order.begin() + to, section);
+    return order;
+}
+
+// The place of the next section that shows, before (delta < 0) or after `section`, or -1.
+int HomeOrderStep(std::vector<int> const& order, int section, int delta, bool (*wanted)(int)) {
+    auto from = std::find(order.begin(), order.end(), section);
+    if (from == order.end() || !delta) {
+        return -1;
+    }
+    for (int i = (int)(from - order.begin()) + (delta < 0 ? -1 : 1); i >= 0 && i < (int)order.size(); i += delta < 0 ? -1 : 1) {
+        if (wanted(order[i])) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+std::vector<int> HomeOrder() {
+    return HomeOrderFrom(ModListLoad(L"home.order"));
+}
+
+// Puts the page's sections in the user's order.
+void HomeApplyOrder(HomePanel* panel) {
+    if (!panel->stack) {
+        return;
+    }
+    auto order = HomeOrder();
+    std::wstring now;
+    for (int section : order) {
+        now += std::to_wstring(section);
+    }
+    if (now == panel->orderShown) {
+        return;
+    }
+    panel->orderShown = now;
+    panel->stack.Children().Clear();
+    for (int section : order) {
+        if (panel->sections[section].block) {
+            panel->stack.Children().Append(panel->sections[section].block);
+        }
+    }
+}
+
+// ---- Reading (on a thread of the mod) ----
+
+// Whether a shortcut of Windows' Recent folder is listed: an existing file, not a folder and not in the temporary folder.
+bool HomeRecentAccepts(std::wstring const& path, DWORD attributes, std::wstring const& temp) {
+    if (path.empty() || attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        return false;
+    }
+    return temp.empty() || _wcsnicmp(path.c_str(), temp.c_str(), temp.size()) != 0;
+}
+
+std::shared_ptr<IconBits> HomeIcon(PCIDLIST_ABSOLUTE pidl, int side) {
+    if (!pidl || g_unloading) {
+        return nullptr;
+    }
+    auto bits = std::make_shared<IconBits>();
+    bool ok = SidebarIconBits(pidl, side, bits.get());
+    IShellItem* item = nullptr;
+    if (!ok && SUCCEEDED(SHCreateItemFromIDList(pidl, IID_PPV_ARGS(&item))) && item) {
+        IShellItemImageFactory* factory = nullptr;
+        if (SUCCEEDED(item->QueryInterface(IID_PPV_ARGS(&factory))) && factory) {
+            ok = GetItemBits(factory, side, SIIGBF_ICONONLY, bits.get(), true);
+            factory->Release();
+        }
+        item->Release();
+    }
+    return ok ? bits : nullptr;
+}
+
+std::wstring HomeShellName(PCIDLIST_ABSOLUTE pidl, std::wstring const& fallback) {
+    std::wstring name = fallback;
+    PWSTR text = nullptr;
+    if (pidl && SUCCEEDED(SHGetNameFromIDList(pidl, SIGDN_NORMALDISPLAY, &text)) && text) {
+        name = text;
+        CoTaskMemFree(text);
+    }
+    return name;
+}
+
+HomeEntry HomePathEntry(std::wstring const& path, bool folder, int side) {
+    HomeEntry entry;
+    entry.path = path;
+    entry.folder = folder;
+    size_t slash = path.find_last_of(L'\\');
+    entry.name = slash == std::wstring::npos || slash + 1 >= path.size() ? path : path.substr(slash + 1);
+    entry.detail = slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    if (SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr)) && pidl) {
+        entry.pidl = FavoritesPidl(pidl);
+        entry.icon = HomeIcon(pidl, side);
+    }
+    return entry;
+}
+
+std::wstring HomeKnownFolder(REFKNOWNFOLDERID id) {
+    std::wstring path;
+    PWSTR text = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &text)) && text) {
+        path = text;
+    }
+    CoTaskMemFree(text);
+    return path;
+}
+
+// The target of a shortcut, as written in it: it is not searched for when it has moved.
+bool HomeLinkTarget(std::wstring const& link, std::wstring* path, std::shared_ptr<ITEMIDLIST>* pidl) {
+    IShellLinkW* shell = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&shell))) || !shell) {
+        return false;
+    }
+    bool ok = false;
+    IPersistFile* file = nullptr;
+    if (SUCCEEDED(shell->QueryInterface(IID_PPV_ARGS(&file))) && file) {
+        if (SUCCEEDED(file->Load(link.c_str(), STGM_READ))) {
+            wchar_t text[MAX_PATH] = L"";
+            if (path && shell->GetPath(text, MAX_PATH, nullptr, SLGP_RAWPATH) == S_OK) {
+                wchar_t expanded[MAX_PATH] = L"";
+                DWORD length = ExpandEnvironmentStringsW(text, expanded, MAX_PATH);
+                *path = length && length <= MAX_PATH ? expanded : text;
+                ok = true;
+            }
+            PIDLIST_ABSOLUTE target = nullptr;
+            if (pidl && SUCCEEDED(shell->GetIDList(&target)) && target) {
+                *pidl = FavoritesPidl(target);
+                ok = true;
+            }
+        }
+        file->Release();
+    }
+    shell->Release();
+    return ok;
+}
+
+void HomeReadQuickAccess(HomeData* data, int side) {
+    auto list = FavoritesLoad();
+    FavoritesApplyOrder(list);
+    for (auto const& pin : list) {
+        if (!pin.exists || g_unloading) {
+            continue;
+        }
+        HomeEntry entry;
+        entry.name = pin.name;
+        entry.path = pin.path;
+        entry.pidl = pin.pidl;
+        entry.icon = HomeIcon(pin.pidl.get(), side);
+        data->items.push_back(std::move(entry));
+    }
+}
+
+// The drives of this computer, or the mapped network drives when `remote`.
+void HomeReadDrives(HomeData* data, int side, bool remote) {
+    DWORD mask = GetLogicalDrives();
+    for (int i = 0; i < 26 && !g_unloading; i++) {
+        if (!(mask & (1u << i))) {
+            continue;
+        }
+        wchar_t root[4] = {(wchar_t)(L'A' + i), L':', L'\\', 0};
+        UINT type = GetDriveTypeW(root);
+        if (remote ? type != DRIVE_REMOTE : type != DRIVE_FIXED && type != DRIVE_REMOVABLE) {
+            continue;
+        }
+        HomeEntry entry = HomePathEntry(root, true, side);
+        entry.name = HomeShellName(entry.pidl.get(), root);
+        ULARGE_INTEGER freeBytes{}, total{};
+        if (!remote && GetDiskFreeSpaceExW(root, &freeBytes, &total, nullptr)) {
+            entry.total = total.QuadPart;
+            entry.free = freeBytes.QuadPart;
+        }
+        data->items.push_back(std::move(entry));
+    }
+}
+
+// Mapped drives, then the "network locations" of This PC (shortcuts in the NetHood folder, or folders holding a target.lnk).
+void HomeReadNetwork(HomeData* data, int side) {
+    HomeReadDrives(data, side, true);
+    std::wstring hood = HomeKnownFolder(FOLDERID_NetHood);
+    if (hood.empty()) {
+        return;
+    }
+    WIN32_FIND_DATAW found{};
+    HANDLE find = FindFirstFileW((hood + L"\\*").c_str(), &found);
+    if (find == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    int seen = 0;
+    do {
+        std::wstring name = found.cFileName;
+        if (name == L"." || name == L".." || _wcsicmp(name.c_str(), L"desktop.ini") == 0) {
+            continue;
+        }
+        std::wstring link = hood + L"\\" + name;
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            link += L"\\target.lnk";
+        } else if (name.size() > 4 && _wcsicmp(name.c_str() + name.size() - 4, L".lnk") == 0) {
+            name.resize(name.size() - 4);
+        } else {
+            continue;
+        }
+        HomeEntry entry;
+        entry.name = name;
+        std::wstring path;
+        if (!HomeLinkTarget(link, &path, &entry.pidl) || !entry.pidl) {
+            continue;
+        }
+        entry.path = path.empty() ? link : path;
+        entry.icon = HomeIcon(entry.pidl.get(), side);
+        data->items.push_back(std::move(entry));
+    } while (++seen < 64 && !g_unloading && FindNextFileW(find, &found));
+    FindClose(find);
+}
+
+// Windows' Recent folder, newest first. Files on the network are left out: asking for one on a server that is off stalls.
+void HomeReadRecent(HomeData* data, int side, size_t limit) {
+    std::wstring recent = HomeKnownFolder(FOLDERID_Recent);
+    if (recent.empty()) {
+        return;
+    }
+    wchar_t tempText[MAX_PATH] = L"";
+    DWORD length = GetTempPathW(MAX_PATH, tempText);
+    std::wstring temp;
+    if (length && length < MAX_PATH) {
+        wchar_t longText[MAX_PATH] = L"";
+        DWORD longLength = GetLongPathNameW(tempText, longText, MAX_PATH);
+        temp = longLength && longLength < MAX_PATH ? longText : tempText;
+    }
+    std::vector<std::pair<ULONGLONG, std::wstring>> links;
+    WIN32_FIND_DATAW found{};
+    HANDLE find = FindFirstFileW((recent + L"\\*.lnk").c_str(), &found);
+    if (find == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    do {
+        ULONGLONG when = ((ULONGLONG)found.ftLastWriteTime.dwHighDateTime << 32) | found.ftLastWriteTime.dwLowDateTime;
+        links.push_back({when, recent + L"\\" + found.cFileName});
+    } while (!g_unloading && FindNextFileW(find, &found));
+    FindClose(find);
+    std::sort(links.begin(), links.end(), [](auto const& a, auto const& b) { return a.first > b.first; });
+    std::set<std::wstring> seen;
+    size_t looked = 0;
+    for (auto const& link : links) {
+        if (data->items.size() >= limit || ++looked > 500 || g_unloading) {
+            break;
+        }
+        std::wstring path;
+        if (!HomeLinkTarget(link.second, &path, nullptr) || path.size() < 3 || path[1] != L':') {
+            continue;
+        }
+        wchar_t root[4] = {path[0], L':', L'\\', 0};
+        if (GetDriveTypeW(root) == DRIVE_REMOTE || !HomeRecentAccepts(path, GetFileAttributesW(path.c_str()), temp)) {
+            continue;
+        }
+        std::wstring key = path;
+        CharLowerBuffW(key.data(), (DWORD)key.size());
+        if (seen.insert(key).second) {
+            data->items.push_back(HomePathEntry(path, false, side));
+        }
+    }
+}
+
+void HomeReadTags(HomeData* data, int side, size_t limit) {
+    data->indexing = !TagIndexReady();
+    for (auto const& def : TagListSnapshot()) {
+        if (g_unloading) {
+            return;
+        }
+        if (def.hidden) {
+            continue;
+        }
+        HomeTag tag;
+        tag.name = def.name;
+        tag.colour = def.colour;
+        auto files = TagIndexFiles(def.name);
+        std::sort(files.begin(), files.end(), [](IndexedFile const& a, IndexedFile const& b) {
+            return CompareFileTime(&a.modified, &b.modified) > 0;
+        });
+        tag.count = files.size();
+        for (size_t i = 0; i < files.size() && i < limit; i++) {
+            tag.files.push_back(HomePathEntry(files[i].path, files[i].isFolder, side));
+        }
+        data->tags.push_back(std::move(tag));
+    }
+}
+
+// What a section was made from: when it is the same again, the section is left as it is (and keeps its selection).
+std::wstring HomeSignature(HomeData const& data, bool dark, bool doubleClick) {
+    std::wstring text = std::wstring(dark ? L"d" : L"l") + (doubleClick ? L"2" : L"1") + (data.indexing ? L"i" : L"");
+    auto add = [&](HomeEntry const& entry) {
+        text += L'|' + entry.name + L'?' + entry.path + L'?' + std::to_wstring(entry.total >> 26) + L'?' +
+                std::to_wstring(entry.free >> 26);
+    };
+    for (auto const& entry : data.items) {
+        add(entry);
+    }
+    for (auto const& tag : data.tags) {
+        text += L'#' + tag.name + L'?' + std::to_wstring(tag.colour) + L'?' + std::to_wstring(tag.count);
+        for (auto const& entry : tag.files) {
+            add(entry);
+        }
+    }
+    return text;
+}
+
+// ---- Cards and rows ----
+
+// Windows' "single-click to open" or "double-click to open" (Folder Options).
+bool HomeDoubleClick() {
+    SHELLSTATEW shell{};
+    SHGetSetSettings(&shell, SSF_DOUBLECLICKINWEBVIEW, FALSE);
+    return shell.fDoubleClickInWebView != 0;
+}
+
+void HomeOpen(WindowState* state, HomeEntry const& entry) {
+    if (entry.folder) {
+        if (entry.pidl) {
+            SidebarNavigate(state, entry.pidl.get());
+        }
+        return;
+    }
+    TagViewOpenItem(state, entry.path, false);
+}
+
+muxc::Button HomeButton(std::wstring const& automationId, bool card) {
+    auto button = LoadXaml(std::wstring(L"<Button ") + kXamlNs +
+                           (card ? L" Background='{ThemeResource CardBackgroundFillColorDefaultBrush}' "
+                                   L"BorderBrush='{ThemeResource CardStrokeColorDefaultBrush}' BorderThickness='1' CornerRadius='8'"
+                                 : L" Background='Transparent' BorderThickness='1' BorderBrush='Transparent' CornerRadius='4'") +
+                           L" HorizontalAlignment='Stretch' HorizontalContentAlignment='Stretch' "
+                           L"VerticalContentAlignment='Stretch' UseSystemFocusVisuals='True'/>")
+                      .as<muxc::Button>();
+    mux::Automation::AutomationProperties::SetAutomationId(button, automationId);  // Not in the markup: it holds a path.
+    return button;
+}
+
+// The selected card keeps an accent border.
+void HomeSelect(HomePanel* panel, muxc::Button const& button, std::wstring const& key) {
+    if (auto previous = panel->selected.get()) {
+        previous.BorderBrush(LoadXaml(std::wstring(L"<Border ") + kXamlNs + L" BorderBrush='{ThemeResource " +
+                                      (previous.CornerRadius().TopLeft > 6 ? L"CardStrokeColorDefaultBrush" : L"SubtleFillColorTransparentBrush") +
+                                      L"}'/>")
+                                 .as<muxc::Border>()
+                                 .BorderBrush());
+    }
+    button.BorderBrush(LoadXaml(std::wstring(L"<Border ") + kXamlNs + L" BorderBrush='{ThemeResource AccentFillColorDefaultBrush}'/>")
+                           .as<muxc::Border>()
+                           .BorderBrush());
+    panel->selected = winrt::make_weak(button);
+    panel->selectedKey = key;
+}
+
+// A click selects; it opens at once with "single-click to open", else on the second click of a double click. Enter opens.
+void HomeWire(WindowState* state, muxc::Button const& button, HomeEntry const& entry, std::wstring const& key, bool doubleClick) {
+    auto item = std::make_shared<HomeEntry>(entry);
+    item->icon = nullptr;
+    Keep(button, button.Click(winrt::auto_revoke, [state, item, key, doubleClick](Inspectable const& sender, mux::RoutedEventArgs const&) {
+        HomePanel* panel = state->home;
+        auto self = sender.try_as<muxc::Button>();
+        if (!panel || !self || g_unloading) {
+            return;
+        }
+        ULONGLONG now = GetTickCount64();
+        bool again = panel->selectedKey == key && now - panel->clickedAt <= GetDoubleClickTime();
+        HomeSelect(panel, self, key);
+        panel->clickedAt = again ? 0 : now;
+        if (!doubleClick || again) {
+            HomeOpen(state, *item);
+        }
+    }));
+    bool pinned = key.rfind(L"quickaccess.", 0) == 0;
+    Keep(button, button.RightTapped(winrt::auto_revoke, [state, item, pinned](Inspectable const& sender,
+                                                                             mux::Input::RightTappedRoutedEventArgs const& args) {
+        auto self = sender.try_as<muxc::Button>();
+        HomePanel* panel = state->home;
+        if (!self || !panel || !panel->bridge || g_unloading) {
+            return;
+        }
+        args.Handled(true);
+        HomeItemMenu(state, *item, pinned, self, args.GetPosition(self), (HWND)panel->bridge.WindowId().Value);
+    }));
+    Keep(button, button.PreviewKeyDown(winrt::auto_revoke,
+                                       [state, item](Inspectable const&, mux::Input::KeyRoutedEventArgs const& args) {
+                                           if (args.Key() == winrt::Windows::System::VirtualKey::Enter && !g_unloading) {
+                                               args.Handled(true);
+                                               HomeOpen(state, *item);
+                                           }
+                                       }));
+}
+
+muxc::TextBlock HomeText(std::wstring const& text, double size, bool semibold, bool secondary) {
+    auto block = MakeText(text, size, semibold, secondary);
+    block.TextWrapping(mux::TextWrapping::NoWrap);
+    block.TextTrimming(mux::TextTrimming::CharacterEllipsis);
+    return block;
+}
+
+mux::FrameworkElement HomeImage(HomeEntry const& entry, double size) {
+    muxc::Image image;
+    image.Width(size);
+    image.Height(size);
+    image.VerticalAlignment(mux::VerticalAlignment::Center);
+    if (entry.icon) {
+        try {
+            image.Source(SidebarBitmap(*entry.icon));
+        } catch (...) {
+            LogHresult(L"an icon of the Home page");
+        }
+    }
+    return image;
+}
+
+// An icon, a name and (optionally) a muted text, on one line.
+muxc::Button HomeRow(WindowState* state, HomeEntry const& entry, std::wstring const& key, bool doubleClick, bool detail) {
+    auto button = HomeButton(L"HomeItem." + key, false);
+    muxc::Grid grid;
+    for (int i = 0; i < 3; i++) {
+        muxc::ColumnDefinition column;
+        column.Width(mux::GridLength{i == 0 ? 24.0 : 1.0, i == 0 ? mux::GridUnitType::Pixel
+                                                        : i == 1 || detail ? mux::GridUnitType::Star : mux::GridUnitType::Auto});
+        grid.ColumnDefinitions().Append(column);
+    }
+    auto image = HomeImage(entry, 16);
+    image.HorizontalAlignment(mux::HorizontalAlignment::Left);
+    grid.Children().Append(image);
+    auto name = HomeText(entry.name, 13, false, false);
+    name.VerticalAlignment(mux::VerticalAlignment::Center);
+    muxc::Grid::SetColumn(name, 1);
+    grid.Children().Append(name);
+    if (detail) {
+        auto where = HomeText(entry.detail, 12, false, true);
+        where.VerticalAlignment(mux::VerticalAlignment::Center);
+        where.Margin(mux::Thickness{12, 0, 0, 0});
+        muxc::Grid::SetColumn(where, 2);
+        grid.Children().Append(where);
+    }
+    button.Content(grid);
+    button.Padding(mux::Thickness{8, 4, 8, 4});
+    button.MinHeight(g_homeDensity == 1 ? 24 : 32);
+    if (g_homeDensity == 1) {
+        button.Padding(mux::Thickness{8, 1, 8, 1});
+    }
+    HomeWire(state, button, entry, key, doubleClick);
+    return button;
+}
+
+// Cards 8 px apart. The wrap's negative margin takes off the outer half gaps, so the cards line up with the header.
+muxc::VariableSizedWrapGrid HomeWrap(double width, double height) {
+    muxc::VariableSizedWrapGrid wrap;
+    wrap.Orientation(muxc::Orientation::Horizontal);
+    wrap.ItemWidth(width + 8);
+    wrap.ItemHeight(height + 8);
+    wrap.Margin(mux::Thickness{-4, -4, -4, -4});
+    wrap.HorizontalAlignment(mux::HorizontalAlignment::Left);
+    return wrap;
+}
+
+// Shares the section's width between as many cards as fit. `width` is the section body's: it does not depend on the cards, so
+// this cannot feed itself.
+void HomeFitCards(HomeSection& section, double width) {
+    if (!section.wrap || width <= 0 || section.cardWidth <= 0) {
+        return;
+    }
+    double room = width + 8;
+    int columns = std::max(1, (int)(room / (section.cardWidth + 8)));
+    if (section.cards > 0) {
+        columns = std::min(columns, std::max(section.cards, 2));
+    }
+    double cell = std::floor(room / columns);
+    if (std::fabs(section.wrap.ItemWidth() - cell) >= 1) {
+        section.wrap.ItemWidth(cell);
+        section.wrap.MaximumRowsOrColumns(columns);
+    }
+    // The whole cells leave a few pixels at the right: the header's menu button ends where the last card does.
+    if (section.top) {
+        section.top.Margin(mux::Thickness{0, 0, std::max(0.0, room - columns * section.wrap.ItemWidth()), 0});
+    }
+}
+
+// A card of Quick access: the icon centred, the name under it, the pin at the top right.
+muxc::Button HomePinCard(WindowState* state, HomeEntry const& entry, std::wstring const& key, bool doubleClick, bool compact) {
+    auto button = HomeButton(L"HomeItem." + key, true);
+    button.Margin(mux::Thickness{4, 4, 4, 4});
+    button.Padding(mux::Thickness{6, 6, 6, 6});
+    button.VerticalAlignment(mux::VerticalAlignment::Stretch);  // Fills its cell: the gap is the margin.
+    muxc::Grid grid;
+    muxc::StackPanel stack;
+    stack.VerticalAlignment(mux::VerticalAlignment::Center);
+    stack.Spacing(6);
+    auto image = HomeImage(entry, compact ? 24 : 32);
+    image.HorizontalAlignment(mux::HorizontalAlignment::Center);
+    stack.Children().Append(image);
+    auto name = HomeText(entry.name, 12, false, false);
+    name.HorizontalAlignment(mux::HorizontalAlignment::Center);
+    stack.Children().Append(name);
+    grid.Children().Append(stack);
+    auto pin = SidebarGlyph(L"\uE718", 10);
+    pin.HorizontalAlignment(mux::HorizontalAlignment::Right);
+    pin.VerticalAlignment(mux::VerticalAlignment::Top);
+    grid.Children().Append(pin);
+    button.Content(grid);
+    HomeWire(state, button, entry, key, doubleClick);
+    return button;
+}
+
+// A card of a drive or of a network place: the icon, the name, and a drive's usage bar and free space.
+muxc::Button HomeDriveCard(WindowState* state, HomeEntry const& entry, std::wstring const& key, bool doubleClick) {
+    auto button = HomeButton(L"HomeItem." + key, true);
+    button.Margin(mux::Thickness{4, 4, 4, 4});
+    button.Padding(mux::Thickness{10, 6, 10, 6});
+    button.VerticalAlignment(mux::VerticalAlignment::Stretch);  // Fills its cell: the gap is the margin.
+    muxc::Grid grid;
+    for (int i = 0; i < 2; i++) {
+        muxc::ColumnDefinition column;
+        column.Width(mux::GridLength{i == 0 ? 44.0 : 1.0, i == 0 ? mux::GridUnitType::Pixel : mux::GridUnitType::Star});
+        grid.ColumnDefinitions().Append(column);
+    }
+    auto image = HomeImage(entry, 32);
+    image.HorizontalAlignment(mux::HorizontalAlignment::Left);
+    grid.Children().Append(image);
+    muxc::StackPanel stack;
+    stack.VerticalAlignment(mux::VerticalAlignment::Center);
+    stack.Spacing(4);
+    stack.Children().Append(HomeText(entry.name, 13, false, false));
+    if (entry.total) {
+        muxc::ProgressBar bar;
+        bar.Minimum(0);
+        bar.Maximum(100);
+        bar.Value(100.0 * (double)(entry.total - std::min(entry.free, entry.total)) / (double)entry.total);
+        stack.Children().Append(bar);
+        wchar_t freeText[64] = L"", totalText[64] = L"", line[200] = L"";
+        StrFormatByteSizeW((LONGLONG)entry.free, freeText, ARRAYSIZE(freeText));
+        StrFormatByteSizeW((LONGLONG)entry.total, totalText, ARRAYSIZE(totalText));
+        swprintf_s(line, ARRAYSIZE(line), Str(L"home.freeof"), freeText, totalText);
+        stack.Children().Append(HomeText(line, 11, false, true));
+    }
+    muxc::Grid::SetColumn(stack, 1);
+    grid.Children().Append(stack);
+    button.Content(grid);
+    HomeWire(state, button, entry, key, doubleClick);
+    return button;
+}
+
+mux::UIElement HomeNote(const wchar_t* text) {
+    auto block = MakeText(Str(text), 13, false, true);
+    block.TextWrapping(mux::TextWrapping::Wrap);
+    block.Margin(mux::Thickness{4, 4, 4, 4});
+    return block;
+}
+
+mux::UIElement HomeNetworkBanner(WindowState* state) {
+    auto border = LoadXaml(std::wstring(L"<Border ") + kXamlNs +
+                           L" Background='{ThemeResource CardBackgroundFillColorDefaultBrush}' "
+                           L"BorderBrush='{ThemeResource CardStrokeColorDefaultBrush}' BorderThickness='1' CornerRadius='8' "
+                           L"Padding='12,8,12,8' Margin='0,4'/>")
+                      .as<muxc::Border>();
+    muxc::Grid grid;
+    for (int i = 0; i < 2; i++) {
+        muxc::ColumnDefinition column;
+        column.Width(mux::GridLength{1.0, i == 0 ? mux::GridUnitType::Star : mux::GridUnitType::Auto});
+        grid.ColumnDefinitions().Append(column);
+    }
+    auto text = MakeText(Str(L"home.network.empty"), 13, false, false);
+    text.TextWrapping(mux::TextWrapping::Wrap);
+    text.VerticalAlignment(mux::VerticalAlignment::Center);
+    grid.Children().Append(text);
+    muxc::Button disable;
+    mux::Automation::AutomationProperties::SetAutomationId(disable, L"HomeNetworkDisable");
+    disable.Content(winrt::box_value(winrt::hstring(Str(L"home.disable"))));
+    Keep(disable, disable.Click(winrt::auto_revoke, [state](Inspectable const&, mux::RoutedEventArgs const&) {
+        HomePanel* panel = state->home;
+        if (!panel || g_unloading) {
+            return;
+        }
+        HomeShowSection(state, kHomeNetwork, false);
+    }));
+    muxc::Grid::SetColumn(disable, 1);
+    grid.Children().Append(disable);
+    border.Child(grid);
+    return border;
+}
+
+// Opens the list of a tag's files. Queued: the list takes the place of the page whose button was clicked.
+void HomeShowTag(WindowState* state, std::wstring const& name) {
+    if (!state->queue) {
+        return;
+    }
+    state->queue.TryEnqueue([state, name]() {
+        if (g_unloading || StateForThisThread(false) != state) {
+            return;
+        }
+        TagResultsShow(state, name);
+    });
+}
+
+mux::UIElement HomeTagCard(WindowState* state, HomeTag const& tag, bool doubleClick, bool dark) {
+    auto border = LoadXaml(std::wstring(L"<Border ") + kXamlNs +
+                           L" Background='{ThemeResource CardBackgroundFillColorDefaultBrush}' "
+                           L"BorderBrush='{ThemeResource CardStrokeColorDefaultBrush}' BorderThickness='1' CornerRadius='8' "
+                           L"Padding='6' Margin='4' VerticalAlignment='Stretch' HorizontalAlignment='Stretch'/>")
+                      .as<muxc::Border>();
+    muxc::StackPanel stack;
+    muxc::Grid header;
+    for (int i = 0; i < 3; i++) {
+        muxc::ColumnDefinition column;
+        column.Width(mux::GridLength{1.0, i == 0 ? mux::GridUnitType::Star : mux::GridUnitType::Auto});
+        header.ColumnDefinitions().Append(column);
+    }
+    std::wstring name = tag.name;
+    auto show = [state, name](Inspectable const&, mux::RoutedEventArgs const&) { HomeShowTag(state, name); };
+    auto title = HomeButton(L"HomeTag." + name, false);
+    title.Padding(mux::Thickness{6, 4, 6, 4});
+    muxc::StackPanel line;
+    line.Orientation(muxc::Orientation::Horizontal);
+    line.Spacing(8);
+    line.Children().Append(SidebarTagIcon(tag.colour, dark));
+    auto label = HomeText(name, 13, true, false);
+    label.MaxWidth(140);
+    line.Children().Append(label);
+    line.Children().Append(HomeText(std::to_wstring(tag.count), 12, false, true));
+    title.Content(line);
+    Keep(title, title.Click(winrt::auto_revoke, show));
+    header.Children().Append(title);
+    auto all = HomeButton(L"HomeTagAll." + name, false);
+    all.Padding(mux::Thickness{6, 4, 6, 4});
+    all.Content(winrt::box_value(winrt::hstring(Str(L"home.seeall"))));
+    all.FontSize(12);
+    Keep(all, all.Click(winrt::auto_revoke, show));
+    muxc::Grid::SetColumn(all, 1);
+    header.Children().Append(all);
+    auto more = HomeButton(L"HomeTagMenu." + name, false);
+    more.Padding(mux::Thickness{6, 4, 6, 4});
+    more.Content(SidebarGlyph(L"\uE712", 12));
+    Keep(more, more.Click(winrt::auto_revoke, [state, name](Inspectable const& sender, mux::RoutedEventArgs const&) {
+        if (auto self = sender.try_as<muxc::Button>(); self && !g_unloading) {
+            HomeTagMenu(state, name, self, winrt::Windows::Foundation::Point{0, (float)self.ActualHeight()});
+        }
+    }));
+    muxc::Grid::SetColumn(more, 2);
+    header.Children().Append(more);
+    Keep(title, title.RightTapped(winrt::auto_revoke, [state, name](Inspectable const& sender,
+                                                                    mux::Input::RightTappedRoutedEventArgs const& args) {
+        if (auto self = sender.try_as<muxc::Button>(); self && !g_unloading) {
+            args.Handled(true);
+            HomeTagMenu(state, name, self, args.GetPosition(self));
+        }
+    }));
+    stack.Children().Append(header);
+    for (auto const& file : tag.files) {
+        stack.Children().Append(HomeRow(state, file, L"tag." + name + L"." + file.path, doubleClick, false));
+    }
+    border.Child(stack);
+    return border;
+}
+
+void HomeRender(WindowState* state, HomePanel* panel, int index, HomeData const& data) {
+    HomeSection& section = panel->sections[index];
+    if (!section.body) {
+        return;
+    }
+    bool dark = LabelsDarkTheme();
+    bool doubleClick = HomeDoubleClick();
+    bool compact = g_homeDensity == 1;
+    std::wstring signature = HomeSignature(data, dark, doubleClick);
+    if (signature == section.signature) {
+        return;
+    }
+    section.signature = signature;
+    section.body.Children().Clear();
+    section.wrap = nullptr;
+    section.zones.clear();
+    if (section.top) {
+        section.top.Margin(mux::Thickness{0, 0, 0, 0});
+    }
+    std::wstring prefix = std::wstring(kHomeSectionIds[index]) + L".";
+    if (index == kHomeTags) {
+        if (data.indexing) {
+            section.body.Children().Append(HomeNote(L"home.indexing"));
+        }
+        if (data.tags.empty()) {
+            section.body.Children().Append(HomeNote(L"home.notags"));
+            return;
+        }
+        size_t rows = 0;
+        for (auto const& tag : data.tags) {
+            rows = std::max(rows, tag.files.size());
+        }
+        auto wrap = HomeWrap(280, 46 + (compact ? 25.0 : 32.0) * (double)rows);
+        for (auto const& tag : data.tags) {
+            auto card = HomeTagCard(state, tag, doubleClick, dark);
+            section.zones.push_back({card.as<mux::FrameworkElement>(), HomeZone::Tag, nullptr, tag.name});
+            wrap.Children().Append(card);
+        }
+        section.wrap = wrap;
+        section.cardWidth = 280;
+        section.cards = (int)data.tags.size();
+        HomeFitCards(section, section.body.ActualWidth());
+        section.body.Children().Append(wrap);
+        return;
+    }
+    if (data.items.empty()) {
+        section.body.Children().Append(index == kHomeNetwork ? HomeNetworkBanner(state) : HomeNote(L"home.empty"));
+        return;
+    }
+    if (index == kHomeRecent) {
+        for (auto const& entry : data.items) {
+            section.body.Children().Append(HomeRow(state, entry, prefix + entry.path, doubleClick, true));
+        }
+        return;
+    }
+    bool pins = index == kHomeQuickAccess;
+    auto wrap = pins ? HomeWrap(compact ? 96 : 116, compact ? 72 : 92) : HomeWrap(compact ? 220 : 260, compact ? 68 : 80);
+    for (auto const& entry : data.items) {
+        auto card = pins ? HomePinCard(state, entry, prefix + entry.path, doubleClick, compact)
+                         : HomeDriveCard(state, entry, prefix + entry.path, doubleClick);
+        section.zones.push_back({card, pins ? HomeZone::Pin : HomeZone::Folder, entry.pidl, std::wstring()});
+        wrap.Children().Append(card);
+    }
+    section.wrap = wrap;
+    section.cardWidth = wrap.ItemWidth() - 8;
+    section.cards = pins ? 0 : (int)data.items.size();  // Pins keep their size; drive cards share the row.
+    HomeFitCards(section, section.body.ActualWidth());
+    section.body.Children().Append(wrap);
+}
+
+void HomeLoad(WindowState* state, HomePanel* panel, int index) {
+    HomeSection& section = panel->sections[index];
+    if (section.loading || !state->queue) {
+        return;
+    }
+    double scale = 1.0;
+    try {
+        if (panel->root && panel->root.XamlRoot()) {
+            scale = panel->root.XamlRoot().RasterizationScale();
+        } else if (state->xamlRoot) {
+            scale = state->xamlRoot.RasterizationScale();
+        }
+    } catch (...) {
+    }
+    int large = (int)std::lround(32.0 * scale), small = (int)std::lround(16.0 * scale);
+    size_t recentLimit = (size_t)g_homeRecentLimit, tagLimit = (size_t)g_homeTagPreviewLimit;
+    unsigned generation = panel->generation;
+    mud::DispatcherQueue queue = state->queue;
+    section.loading = StartModThread([state, queue, generation, index, large, small, recentLimit, tagLimit]() {
+        HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        auto data = std::make_shared<HomeData>();
+        try {
+            if (index == kHomeQuickAccess) {
+                HomeReadQuickAccess(data.get(), large);
+            } else if (index == kHomeDrives) {
+                HomeReadDrives(data.get(), large, false);
+            } else if (index == kHomeNetwork) {
+                HomeReadNetwork(data.get(), large);
+            } else if (index == kHomeTags) {
+                HomeReadTags(data.get(), small, tagLimit);
+            } else {
+                HomeReadRecent(data.get(), small, recentLimit);
+            }
+        } catch (...) {
+            LogHresult(L"reading a section of the Home page");
+        }
+        if (SUCCEEDED(init)) {
+            CoUninitialize();
+        }
+        if (g_unloading) {
+            return;
+        }
+        try {
+            queue.TryEnqueue([state, generation, index, data]() {
+                if (g_unloading || StateForThisThread(false) != state) {
+                    return;
+                }
+                HomePanel* now = state->home;
+                if (!now || now->generation != generation || !now->root) {
+                    return;
+                }
+                now->sections[index].loading = false;
+                now->sections[index].loadedAt = GetTickCount64();
+                try {
+                    HomeRender(state, now, index, *data);
+                } catch (...) {
+                    LogHresult(L"showing a section of the Home page");
+                }
+            });
+        } catch (...) {
+        }
+    });
+}
+
+// At every tick the page shows: reads again what is old (all of it when the page comes back).
+void HomeRefresh(WindowState* state, HomePanel* panel, bool all) {
+    ULONGLONG now = GetTickCount64();
+    bool front = GetForegroundWindow() == state->topLevel;
+    if (panel->reveal) {
+        auto reveal = HomeAnySectionWanted() ? mux::Visibility::Collapsed : mux::Visibility::Visible;
+        if (panel->reveal.Visibility() != reveal) {
+            panel->reveal.Visibility(reveal);
+        }
+    }
+    if (panel->reloadAt && now >= panel->reloadAt) {
+        panel->reloadAt = 0;
+        all = true;
+    }
+    if (panel->ticks % 10 == 0 && !panel->dragging) {
+        HomeApplyOrder(panel);  // Changed in another window.
+    }
+    for (int i = 0; i < kHomeSections; i++) {
+        HomeSection& section = panel->sections[i];
+        if (!section.block) {
+            continue;
+        }
+        auto wanted = HomeSectionWanted(i) ? mux::Visibility::Visible : mux::Visibility::Collapsed;
+        if (section.block.Visibility() != wanted) {
+            section.block.Visibility(wanted);
+        }
+        if (wanted != mux::Visibility::Visible || HomeSectionCollapsed(kHomeSectionIds[i])) {
+            continue;
+        }
+        if (all || !section.loadedAt || (front && now - section.loadedAt >= 10000)) {
+            HomeLoad(state, panel, i);
+        }
+    }
+}
+
+// The section whose block is under `y` (of the stack): the last one that starts above it.
+int HomeSectionAt(HomePanel* panel, double y) {
+    int found = -1;
+    double best = -1e9;
+    for (int i = 0; i < kHomeSections; i++) {
+        auto block = panel->sections[i].block;
+        if (!block || block.Visibility() != mux::Visibility::Visible) {
+            continue;
+        }
+        double top = block.TransformToVisual(panel->stack).TransformPoint(winrt::Windows::Foundation::Point{0, 0}).Y;
+        if (y >= top && top > best) {
+            best = top;
+            found = i;
+        }
+    }
+    return found;
+}
+
+void HomeDragMark(HomePanel* panel, int source, int target) {
+    for (int i = 0; i < kHomeSections; i++) {
+        auto block = panel->sections[i].block;
+        if (!block) {
+            continue;
+        }
+        block.Opacity(i == source ? 0.5 : 1.0);
+        if (i == target && target != source) {
+            block.BorderBrush(LoadXaml(std::wstring(L"<Border ") + kXamlNs +
+                                       L" BorderBrush='{ThemeResource AccentFillColorDefaultBrush}'/>")
+                                  .as<muxc::Border>()
+                                  .BorderBrush());
+            block.BorderThickness(mux::Thickness{0, 2, 0, 0});
+        } else {
+            block.BorderThickness(mux::Thickness{0, 0, 0, 0});
+        }
+    }
+}
+
+// A header dragged with the mouse moves its section. Pointer events, not XAML's drag and drop: the page has a drop target of
+// its own on the island's window (10k2). The button handles these events itself, so handled ones are heard too.
+void HomeWireDrag(muxc::Button const& header, int index) {
+    AddRouted(header, mux::UIElement::PointerPressedEvent(), winrt::box_value(mux::Input::PointerEventHandler(
+        [index](Inspectable const&, mux::Input::PointerRoutedEventArgs const& args) {
+            WindowState* state = StateForThisThread(false);
+            HomePanel* panel = state ? state->home : nullptr;
+            if (!panel || !panel->stack || g_unloading) {
+                return;
+            }
+            auto point = args.GetCurrentPoint(panel->stack);
+            panel->dragging = false;
+            panel->dragSection = point.Properties().IsLeftButtonPressed() ? index : -1;
+            panel->dragStartY = point.Position().Y;
+        })));
+    AddRouted(header, mux::UIElement::PointerMovedEvent(), winrt::box_value(mux::Input::PointerEventHandler(
+        [index](Inspectable const&, mux::Input::PointerRoutedEventArgs const& args) {
+            WindowState* state = StateForThisThread(false);
+            HomePanel* panel = state ? state->home : nullptr;
+            if (!panel || !panel->stack || panel->dragSection != index || g_unloading) {
+                return;
+            }
+            auto point = args.GetCurrentPoint(panel->stack);
+            if (!point.Properties().IsLeftButtonPressed()) {
+                return;
+            }
+            if (!panel->dragging && std::fabs(point.Position().Y - panel->dragStartY) < 8) {
+                return;
+            }
+            panel->dragging = true;
+            panel->dragTarget = HomeSectionAt(panel, point.Position().Y);
+            HomeDragMark(panel, index, panel->dragTarget);
+        })));
+    auto end = [index](bool drop) {
+        WindowState* state = StateForThisThread(false);
+        HomePanel* panel = state ? state->home : nullptr;
+        if (!panel || panel->dragSection != index || g_unloading) {
+            return;
+        }
+        bool was = panel->dragging;
+        int target = panel->dragTarget;
+        panel->dragSection = -1;
+        panel->dragTarget = -1;
+        panel->dragging = false;
+        if (was) {
+            panel->draggedAt = GetTickCount64();
+            HomeDragMark(panel, -1, -1);
+            if (drop && target >= 0) {
+                HomeDropSection(state, index, target);
+            }
+        }
+    };
+    AddRouted(header, mux::UIElement::PointerReleasedEvent(), winrt::box_value(mux::Input::PointerEventHandler(
+        [end](Inspectable const&, mux::Input::PointerRoutedEventArgs const&) { end(true); })));
+    Keep(header, header.PointerCaptureLost(winrt::auto_revoke, [end](Inspectable const&, mux::Input::PointerRoutedEventArgs const&) {
+        // The button lets its capture go on the release too: then this is the drop.
+        end(!(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000));
+    }));
+}
+
+void HomeBuildSections(WindowState* state, HomePanel* panel) {
+    muxc::ScrollViewer scroller;
+    scroller.HorizontalScrollMode(muxc::ScrollMode::Disabled);
+    scroller.HorizontalScrollBarVisibility(muxc::ScrollBarVisibility::Disabled);
+    muxc::StackPanel stack;
+    stack.Spacing(g_homeDensity == 1 ? 14 : 16);
+    stack.Margin(mux::Thickness{24, 16, 24, 24});
+    const wchar_t* titles[kHomeSections] = {L"home.quickaccess", L"home.drives", L"home.network", L"home.tags", L"home.recent"};
+    for (int i = 0; i < kHomeSections; i++) {
+        HomeSection& section = panel->sections[i];
+        section = HomeSection{};
+        muxc::StackPanel block;
+        block.Spacing(5);
+        bool collapsed = HomeSectionCollapsed(kHomeSectionIds[i]);
+        auto header = HomeButton(std::wstring(L"HomeSection.") + kHomeSectionIds[i], false);
+        header.HorizontalAlignment(mux::HorizontalAlignment::Left);
+        header.Padding(mux::Thickness{4, 4, 8, 4});
+        muxc::StackPanel line;
+        line.Orientation(muxc::Orientation::Horizontal);
+        line.Spacing(8);
+        auto chevron = SidebarGlyph(collapsed ? L"\uE70D" : L"\uE70E", 11);
+        line.Children().Append(chevron);
+        line.Children().Append(HomeText(Str(titles[i]), 15, true, false));
+        header.Content(line);
+        Keep(header, header.Click(winrt::auto_revoke, [state, i](Inspectable const&, mux::RoutedEventArgs const&) {
+            HomePanel* now = state->home;
+            if (!now || g_unloading || !now->sections[i].body || now->dragging || GetTickCount64() - now->draggedAt < 300) {
+                return;
+            }
+            bool collapse = !HomeSectionCollapsed(kHomeSectionIds[i]);
+            HomeSetSectionCollapsed(kHomeSectionIds[i], collapse);
+            now->sections[i].body.Visibility(collapse ? mux::Visibility::Collapsed : mux::Visibility::Visible);
+            now->sections[i].chevron.Glyph(collapse ? L"\uE70D" : L"\uE70E");
+            if (!collapse) {
+                HomeLoad(state, now, i);
+            }
+        }));
+        muxc::Grid top;  // The title at the left, the menu at the right edge of the section.
+        for (int part = 0; part < 2; part++) {
+            muxc::ColumnDefinition across;
+            across.Width(mux::GridLength{1.0, part == 0 ? mux::GridUnitType::Star : mux::GridUnitType::Auto});
+            top.ColumnDefinitions().Append(across);
+        }
+        top.Children().Append(header);
+        auto more = HomeButton(std::wstring(L"HomeSectionMenu.") + kHomeSectionIds[i], false);
+        more.Padding(mux::Thickness{6, 4, 6, 4});
+        more.Content(SidebarGlyph(L"\uE712", 12));
+        Keep(more, more.Click(winrt::auto_revoke, [i](Inspectable const& sender, mux::RoutedEventArgs const&) {
+            if (auto self = sender.try_as<muxc::Button>(); self && !g_unloading) {
+                HomeSectionMenu(i, self);
+            }
+        }));
+        muxc::Grid::SetColumn(more, 1);
+        top.Children().Append(more);
+        HomeWireDrag(header, i);
+        block.Children().Append(top);
+        muxc::StackPanel body;
+        body.Visibility(collapsed ? mux::Visibility::Collapsed : mux::Visibility::Visible);
+        block.Children().Append(body);
+        Keep(body, body.SizeChanged(winrt::auto_revoke, [state, i](Inspectable const&, mux::SizeChangedEventArgs const& args) {
+            HomePanel* now = state->home;
+            if (now && !g_unloading && args.NewSize().Width != args.PreviousSize().Width) {
+                HomeFitCards(now->sections[i], args.NewSize().Width);
+            }
+        }));
+        block.Visibility(HomeSectionWanted(i) ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+        section.block = block;
+        section.body = body;
+        section.chevron = chevron;
+        section.top = top;
+    }
+    panel->stack = stack;
+    panel->orderShown.clear();
+    HomeApplyOrder(panel);
+    scroller.Content(stack);
+    panel->root.Children().Append(scroller);
+    muxc::Button reveal;  // With every section hidden, the way back.
+    mux::Automation::AutomationProperties::SetAutomationId(reveal, L"HomeShowSections");
+    reveal.Content(winrt::box_value(winrt::hstring(Str(L"home.showsections"))));
+    reveal.HorizontalAlignment(mux::HorizontalAlignment::Center);
+    reveal.VerticalAlignment(mux::VerticalAlignment::Center);
+    reveal.Visibility(HomeAnySectionWanted() ? mux::Visibility::Collapsed : mux::Visibility::Visible);
+    Keep(reveal, reveal.Click(winrt::auto_revoke, [](Inspectable const& sender, mux::RoutedEventArgs const&) {
+        if (auto self = sender.try_as<muxc::Button>(); self && !g_unloading) {
+            HomeSectionsMenu(self, winrt::Windows::Foundation::Point{0, (float)self.ActualHeight()});
+        }
+    }));
+    panel->root.Children().Append(reveal);
+    panel->reveal = reveal;
+    // A right click that no card, row or title took opens the list of sections.
+    Keep(panel->root, panel->root.RightTapped(winrt::auto_revoke, [](Inspectable const& sender,
+                                                                     mux::Input::RightTappedRoutedEventArgs const& args) {
+        auto self = sender.try_as<muxc::Grid>();
+        if (!self || g_unloading) {
+            return;
+        }
+        mux::DependencyObject node = args.OriginalSource().try_as<mux::DependencyObject>();
+        for (int i = 0; node && i < 30; i++) {
+            if (node.try_as<muxc::Button>()) {
+                return;
+            }
+            node = mux::Media::VisualTreeHelper::GetParent(node);
+        }
+        args.Handled(true);
+        HomeSectionsMenu(self, args.GetPosition(self));
+    }));
+}
+
+// Drops on the Home page. A folder on Quick access is pinned, files on a tag's card get the tag, and what is dropped on the card
+// of a folder or a drive goes to that folder's own drop target, so the shell does the copy, move or link and writes the label.
+// Over a card of Quick access a drag of folders only pins; a drag with files goes into the card's folder.
+
+struct HomeDropHit {
+    enum Kind { None, Pin, Folder, Tag } kind = None;
+    std::shared_ptr<ITEMIDLIST> pidl;
+    std::wstring tag;
+};
+
+// Whether the point (of the island, in XAML units) is over the element. An element of a collapsed section has no size.
+bool HomeDropOver(HomePanel* panel, mux::FrameworkElement const& element, double x, double y) {
+    if (!element || element.ActualWidth() <= 0 || element.ActualHeight() <= 0 || element.Visibility() != mux::Visibility::Visible) {
+        return false;
+    }
+    auto at = element.TransformToVisual(panel->root).TransformPoint(winrt::Windows::Foundation::Point{0, 0});
+    return x >= at.X && y >= at.Y && x < at.X + element.ActualWidth() && y < at.Y + element.ActualHeight();
+}
+
+HomeDropHit HomeDropHitAt(HomePanel* panel, POINTL pt, bool hasFiles, bool hasFolders) {
+    HomeDropHit hit;
+    if (!panel->bridge || !panel->root || !panel->root.XamlRoot()) {
+        return hit;
+    }
+    POINT client = {pt.x, pt.y};
+    ScreenToClient((HWND)panel->bridge.WindowId().Value, &client);
+    double scale = panel->root.XamlRoot().RasterizationScale();
+    scale = scale > 0 ? scale : 1.0;
+    double x = client.x / scale, y = client.y / scale;
+    for (int i = 0; i < kHomeSections; i++) {
+        HomeSection& section = panel->sections[i];
+        if (!section.block || !HomeDropOver(panel, section.block, x, y)) {
+            continue;
+        }
+        if (section.body && section.body.Visibility() == mux::Visibility::Visible) {
+            for (auto const& zone : section.zones) {
+                if (!HomeDropOver(panel, zone.element.get(), x, y)) {
+                    continue;
+                }
+                if (zone.kind == HomeZone::Tag) {
+                    hit.kind = HomeDropHit::Tag;
+                    hit.tag = zone.tag;
+                } else if (zone.kind == HomeZone::Pin && hasFolders && !hasFiles) {
+                    hit.kind = HomeDropHit::Pin;
+                } else if (zone.pidl) {
+                    hit.kind = HomeDropHit::Folder;
+                    hit.pidl = zone.pidl;
+                }
+                return hit;
+            }
+        }
+        if (i == kHomeQuickAccess) {
+            hit.kind = HomeDropHit::Pin;
+        }
+        break;
+    }
+    return hit;
+}
+
+struct HomeDropTarget : IDropTarget {
+    LONG refs = 1;
+    IDataObject* data = nullptr;
+    std::vector<std::wstring> folders;  // The folders of the drag, for pinning.
+    std::vector<std::wstring> items;    // Everything on disk in the drag, for tagging.
+    IDropTarget* folder = nullptr;      // A card's folder, between its DragEnter and DragLeave.
+    std::shared_ptr<ITEMIDLIST> folderPidl;
+    IDropTargetHelper* helper = nullptr;  // The shell's: draws the drag image and its label.
+    bool helperActive = false;
+    std::wstring described;
+
+    // The label of the drag, a DROPDESCRIPTION put in the data object.
+    void Describe(std::wstring const& which, int imageType, const wchar_t* message, const wchar_t* insert) {
+        if (!data || described == which) {
+            return;
+        }
+        described = which;
+        static UINT format = RegisterClipboardFormatW(CFSTR_DROPDESCRIPTION);
+        HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPDESCRIPTION));
+        if (!memory) {
+            return;
+        }
+        auto* description = (DROPDESCRIPTION*)GlobalLock(memory);
+        description->type = (DROPIMAGETYPE)imageType;
+        wcsncpy_s(description->szMessage, message, _TRUNCATE);
+        wcsncpy_s(description->szInsert, insert, _TRUNCATE);
+        GlobalUnlock(memory);
+        FORMATETC wanted = {(CLIPFORMAT)format, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        STGMEDIUM medium = {};
+        medium.tymed = TYMED_HGLOBAL;
+        medium.hGlobal = memory;
+        if (FAILED(data->SetData(&wanted, &medium, TRUE))) {
+            GlobalFree(memory);
+        }
+    }
+
+    void HelperOver(POINTL pt, DWORD effect, bool enter) {
+        WindowState* state = StateForThisThread(false);
+        HomePanel* panel = state ? state->home : nullptr;
+        if (!panel || !panel->dropWindow || !data) {
+            return;
+        }
+        if (!helper) {
+            CoCreateInstance(CLSID_DragDropHelper, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&helper));
+        }
+        if (!helper) {
+            return;
+        }
+        POINT p = {pt.x, pt.y};
+        if (enter) {
+            helperActive = SUCCEEDED(helper->DragEnter(panel->dropWindow, data, &p, effect));
+        } else if (helperActive) {
+            helper->DragOver(&p, effect);
+        }
+    }
+
+    void LeaveFolder(bool dropped) {
+        if (folder) {
+            if (!dropped) {
+                folder->DragLeave();
+            }
+            folder->Release();
+            folder = nullptr;
+        }
+        folderPidl.reset();
+    }
+
+    void Finish() {
+        if (!described.empty()) {
+            Describe(L"reset", DROPIMAGE_INVALID, L"", L"");  // Our hint must not stay over the next target.
+        }
+        described.clear();
+        if (data) {
+            data->Release();
+            data = nullptr;
+        }
+        folders.clear();
+        items.clear();
+    }
+
+    void Over(DWORD keys, POINTL pt, DWORD* effect) {
+        DWORD wanted = *effect;
+        *effect = DROPEFFECT_NONE;
+        WindowState* state = StateForThisThread(false);
+        HomePanel* panel = state ? state->home : nullptr;
+        if (!panel || !data || g_unloading) {
+            LeaveFolder(false);
+            return;
+        }
+        HomeDropHit hit;
+        try {
+            hit = HomeDropHitAt(panel, pt, items.size() > folders.size(), !folders.empty());
+        } catch (...) {
+            LogHresult(L"finding the Home page's drop target");
+        }
+        if (hit.kind == HomeDropHit::Folder) {
+            if (!folder || !folderPidl || !ILIsEqual(folderPidl.get(), hit.pidl.get())) {
+                LeaveFolder(false);
+                IShellFolder* shellFolder = nullptr;
+                IDropTarget* created = nullptr;
+                if (SUCCEEDED(SHBindToObject(nullptr, hit.pidl.get(), nullptr, IID_PPV_ARGS(&shellFolder))) && shellFolder) {
+                    shellFolder->CreateViewObject(state->topLevel, IID_PPV_ARGS(&created));
+                    shellFolder->Release();
+                }
+                described.clear();  // The folder's target writes the label.
+                DWORD offered = wanted;
+                if (created && SUCCEEDED(created->DragEnter(data, keys, pt, &offered))) {
+                    folder = created;
+                    folderPidl = hit.pidl;
+                    *effect = offered;
+                } else if (created) {
+                    created->Release();
+                }
+            } else {
+                DWORD offered = wanted;
+                if (SUCCEEDED(folder->DragOver(keys, pt, &offered))) {
+                    *effect = offered;
+                }
+            }
+            return;
+        }
+        LeaveFolder(false);
+        if (hit.kind == HomeDropHit::Pin && !folders.empty()) {
+            *effect = DROPEFFECT_LINK;
+            Describe(L"pin", DROPIMAGE_LINK, Str(L"sidebar.drop.pin"), Str(L"home.quickaccess"));
+        } else if (hit.kind == HomeDropHit::Tag && !items.empty()) {
+            *effect = DROPEFFECT_LINK;
+            Describe(L"tag." + hit.tag, DROPIMAGE_LABEL, Str(L"sidebar.drop.tag"), hit.tag.c_str());
+        } else {
+            Describe(L"none", DROPIMAGE_NONE, L"", L"");
+        }
+    }
+
+    STDMETHODIMP QueryInterface(REFIID id, void** out) override {
+        if (id == IID_IUnknown || id == IID_IDropTarget) {
+            *out = static_cast<IDropTarget*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
+    STDMETHODIMP_(ULONG) Release() override {
+        LONG now = InterlockedDecrement(&refs);
+        if (now == 0) {
+            delete this;
+        }
+        return (ULONG)now;
+    }
+
+    STDMETHODIMP DragEnter(IDataObject* object, DWORD keys, POINTL pt, DWORD* effect) override {
+        Finish();
+        data = object;
+        if (data) {
+            data->AddRef();
+        }
+        folders = FavoritesFoldersOf(data);
+        items = TagsItemsOf(data);
+        Over(keys, pt, effect);
+        HelperOver(pt, *effect, true);
+        return S_OK;
+    }
+    STDMETHODIMP DragOver(DWORD keys, POINTL pt, DWORD* effect) override {
+        Over(keys, pt, effect);
+        HelperOver(pt, *effect, false);
+        return S_OK;
+    }
+    STDMETHODIMP DragLeave() override {
+        LeaveFolder(false);
+        Finish();  // Clears the DropDescription while the data object is still held.
+        if (helper && helperActive) {
+            helper->DragLeave();
+        }
+        helperActive = false;
+        return S_OK;
+    }
+    STDMETHODIMP Drop(IDataObject* object, DWORD keys, POINTL pt, DWORD* effect) override {
+        DWORD wanted = *effect;
+        Over(keys, pt, effect);  // The target under the point where it is let go.
+        WindowState* state = StateForThisThread(false);
+        HomePanel* panel = state ? state->home : nullptr;
+        HomeDropHit hit;
+        if (panel) {
+            try {
+                hit = HomeDropHitAt(panel, pt, items.size() > folders.size(), !folders.empty());
+            } catch (...) {
+                LogHresult(L"finding the Home page's drop target");
+            }
+        }
+        if (helper && helperActive) {
+            POINT p = {pt.x, pt.y};
+            helper->Drop(object, &p, *effect);
+            helperActive = false;
+        }
+        if (hit.kind == HomeDropHit::Pin && !folders.empty()) {
+            FavoritesPinLater(folders, true);
+            HomeRefreshSoon(state);
+        } else if (hit.kind == HomeDropHit::Tag && !items.empty()) {
+            TagsDropLater(hit.tag, items);
+            HomeRefreshSoon(state);
+        } else if (hit.kind == HomeDropHit::Folder && folder) {
+            // The shell may ask something (a file that is there already): the window's cleanup waits for it.
+            ModalScope modal;
+            IDropTarget* into = folder;
+            folder = nullptr;
+            folderPidl.reset();
+            DWORD offered = wanted;
+            *effect = SUCCEEDED(into->Drop(object, keys, pt, &offered)) ? offered : DROPEFFECT_NONE;
+            into->Release();
+        } else {
+            *effect = DROPEFFECT_NONE;
+        }
+        LeaveFolder(false);
+        Finish();
+        return S_OK;
+    }
+};
+
+void HomeRegisterDrop(HomePanel* panel) {
+    if (panel->drop || !panel->bridge) {
+        return;
+    }
+    HWND window = (HWND)panel->bridge.WindowId().Value;
+    auto* target = new HomeDropTarget();
+    HRESULT hr = RegisterDragDrop(window, target);
+    if (hr == DRAGDROP_E_ALREADYREGISTERED) {
+        RevokeDragDrop(window);  // The XAML island's own, which nothing here uses.
+        hr = RegisterDragDrop(window, target);
+    }
+    if (FAILED(hr)) {
+        Wh_Log(L"the Home page could not take drops, hr=0x%08lX", hr);
+        target->Release();
+        return;
+    }
+    panel->drop = target;
+    panel->dropWindow = window;
+}
+
+void HomeRevokeDrop(HomePanel* panel) {
+    if (!panel->drop) {
+        return;
+    }
+    auto* target = static_cast<HomeDropTarget*>(panel->drop);
+    panel->drop = nullptr;
+    if (IsWindow(panel->dropWindow)) {
+        RevokeDragDrop(panel->dropWindow);
+    }
+    panel->dropWindow = nullptr;
+    target->LeaveFolder(false);
+    target->Finish();
+    if (target->helper) {
+        target->helper->Release();
+        target->helper = nullptr;
+    }
+    target->helperActive = false;
+    target->Release();
+}
+
+
+// Home in Columns (SPEC-home.md, phase 2). When Explorer is on Home, the first column is not the shell's listing of it: it is a
+// list of the mod's own, with the five sections of the Home page as groups. A folder, drive or network place chosen there opens
+// in the next column as any folder does; a tag opens a second list of the mod's own, with the tag's files. These columns have no
+// shell entries (rowToEntry and entries stay empty), so what walks the entries of a column does nothing on them.
+
+constexpr int kHomeColumnRoot = 1;  // The Home sections.
+constexpr int kHomeColumnTag = 2;   // The files of one tag.
+constexpr size_t kHomeTagColumnLimit = 500;
+
+struct HomeColumnRow {
+    enum Kind { Header, Note, Item, Tag, Banner, Reveal } kind = Note;
+    int section = -1;
+    std::wstring text;  // A header's title, or a note.
+    std::wstring key;   // What the selection is found again by.
+    HomeEntry entry;
+    int colour = 0;
+    size_t count = 0;
+};
+
+struct HomeColumn {
+    std::shared_ptr<HomeData> data[kHomeSections];  // A tag's column uses the first.
+    std::vector<HomeColumnRow> rows;
+    std::wstring signature;
+    ULONGLONG loadedAt = 0;
+    bool rendering = false;
+    int dragSection = -1;  // The header the mouse is pressed on.
+    float dragStartY = 0;
+    bool dragging = false;
+    ULONGLONG draggedAt = 0;
+};
+
+bool HomeColumnsFolder(PCIDLIST_ABSOLUTE folder) {
+    return g_homeEnabled && HomeIsHomeFolder(folder);
+}
+
+// The keyboard or the last click is in the column of the Home sections: the details pane stays empty.
+bool HomeColumnFocused(WindowState* state) {
+    return state && state->on && !state->softHidden && state->active >= 0 && state->active < (int)state->columns.size() &&
+           state->columns[state->active]->homeKind == kHomeColumnRoot;
+}
+
+// The file or folder selected in a tag's column, for the details pane (which reads it like a selection of the tag's list).
+bool HomeColumnSelectedPaths(WindowState* state, std::vector<std::wstring>* paths) {
+    if (!state || !state->on || state->softHidden || state->active < 0 || state->active >= (int)state->columns.size()) {
+        return false;
+    }
+    Column* column = state->columns[state->active].get();
+    if (column->homeKind != kHomeColumnTag || !column->homeColumn || !column->list) {
+        return false;
+    }
+    int row = column->list.SelectedIndex();
+    if (row < 0 || row >= (int)column->homeColumn->rows.size() || column->homeColumn->rows[row].kind != HomeColumnRow::Item) {
+        return false;
+    }
+    paths->push_back(column->homeColumn->rows[row].entry.path);
+    return true;
+}
+
+void HomeQueued(std::function<void(WindowState*)> work);  // 10k5.
+void HomeColumnRender(WindowState* state, Column* column);
+
+// ---- Rows ----
+
+muxc::ListViewItem HomeColumnItem(HomeColumnRow const& row, bool collapsed, bool dark) {
+    muxc::ListViewItem item;
+    item.HorizontalContentAlignment(mux::HorizontalAlignment::Stretch);
+    item.MinHeight(g_homeDensity == 1 ? 26 : 32);
+    item.Padding(mux::Thickness{8, 0, 8, 0});
+    mux::Automation::AutomationProperties::SetAutomationId(item, L"HomeColumn." + row.key);
+    if (row.kind == HomeColumnRow::Note) {
+        item.Content(HomeText(row.text, 12, false, true));
+        item.IsHitTestVisible(false);
+        item.IsTabStop(false);
+        return item;
+    }
+    if (row.kind == HomeColumnRow::Reveal) {
+        auto button = HomeButton(L"HomeColumnShowSections", true);
+        button.Content(winrt::box_value(winrt::hstring(row.text)));
+        button.HorizontalContentAlignment(mux::HorizontalAlignment::Center);
+        button.Padding(mux::Thickness{8, 4, 8, 4});
+        Keep(button, button.Click(winrt::auto_revoke, [](Inspectable const& sender, mux::RoutedEventArgs const&) {
+            if (auto self = sender.try_as<muxc::Button>(); self && !g_unloading) {
+                HomeSectionsMenu(self, winrt::Windows::Foundation::Point{0, (float)self.ActualHeight()});
+            }
+        }));
+        item.Content(button);
+        return item;
+    }
+    muxc::StackPanel line;
+    line.Orientation(muxc::Orientation::Horizontal);
+    line.Spacing(8);
+    line.VerticalAlignment(mux::VerticalAlignment::Center);
+    if (row.kind == HomeColumnRow::Header || row.kind == HomeColumnRow::Banner) {
+        bool header = row.kind == HomeColumnRow::Header;
+        muxc::Grid across;
+        for (int i = 0; i < 2; i++) {
+            muxc::ColumnDefinition part;
+            part.Width(mux::GridLength{1.0, i == 0 ? mux::GridUnitType::Star : mux::GridUnitType::Auto});
+            across.ColumnDefinitions().Append(part);
+        }
+        if (header) {
+            line.Children().Append(SidebarGlyph(collapsed ? L"\uE76C" : L"\uE70D", 10));
+            line.Children().Append(HomeText(row.text, 13, true, false));
+            across.Children().Append(line);
+        } else {
+            auto text = MakeText(row.text, 12, false, true);
+            text.TextWrapping(mux::TextWrapping::Wrap);
+            text.VerticalAlignment(mux::VerticalAlignment::Center);
+            across.Children().Append(text);
+        }
+        auto button = HomeButton((header ? L"HomeColumnMenu." : L"HomeColumnDisable.") + std::to_wstring(row.section), false);
+        button.HorizontalAlignment(mux::HorizontalAlignment::Right);
+        button.Padding(mux::Thickness{6, 2, 6, 2});
+        if (header) {
+            button.Content(SidebarGlyph(L"\uE712", 12));
+        } else {
+            button.Content(winrt::box_value(winrt::hstring(Str(L"home.disable"))));
+            button.FontSize(12);
+        }
+        int section = row.section;
+        Keep(button, button.Click(winrt::auto_revoke, [header, section](Inspectable const& sender, mux::RoutedEventArgs const&) {
+            auto self = sender.try_as<muxc::Button>();
+            if (!self || g_unloading) {
+                return;
+            }
+            if (header) {
+                HomeSectionMenu(section, self);
+            } else {
+                HomeQueued([](WindowState* now) { HomeShowSection(now, kHomeNetwork, false); });
+            }
+        }));
+        muxc::Grid::SetColumn(button, 1);
+        across.Children().Append(button);
+        item.Content(across);
+        return item;
+    }
+    if (row.kind == HomeColumnRow::Tag) {
+        line.Children().Append(SidebarTagIcon(row.colour, dark));
+        line.Children().Append(HomeText(row.text, 13, false, false));
+        line.Children().Append(HomeText(std::to_wstring(row.count), 12, false, true));
+        item.Content(line);
+        return item;
+    }
+    muxc::Grid grid;
+    for (int i = 0; i < 2; i++) {
+        muxc::ColumnDefinition part;
+        part.Width(mux::GridLength{i == 0 ? 24.0 : 1.0, i == 0 ? mux::GridUnitType::Pixel : mux::GridUnitType::Star});
+        grid.ColumnDefinitions().Append(part);
+    }
+    auto image = HomeImage(row.entry, 16);
+    image.HorizontalAlignment(mux::HorizontalAlignment::Left);
+    grid.Children().Append(image);
+    muxc::StackPanel stack;
+    stack.VerticalAlignment(mux::VerticalAlignment::Center);
+    stack.Children().Append(HomeText(row.entry.name, 13, false, false));
+    if (row.entry.total) {
+        muxc::ProgressBar bar;
+        bar.Maximum(100);
+        bar.Value(100.0 * (double)(row.entry.total - std::min(row.entry.free, row.entry.total)) / (double)row.entry.total);
+        bar.MinHeight(2);
+        bar.Margin(mux::Thickness{0, 2, 0, 2});
+        stack.Children().Append(bar);
+    }
+    muxc::Grid::SetColumn(stack, 1);
+    grid.Children().Append(stack);
+    item.Content(grid);
+    return item;
+}
+
+std::vector<HomeColumnRow> HomeColumnRows(Column* column) {
+    std::vector<HomeColumnRow> rows;
+    HomeColumn& home = *column->homeColumn;
+    auto note = [&](int section, const wchar_t* text) {
+        HomeColumnRow row;
+        row.section = section;
+        row.text = Str(text);
+        row.key = std::to_wstring(section) + L".note";
+        rows.push_back(std::move(row));
+    };
+    auto items = [&](int section, std::vector<HomeEntry> const& entries) {
+        for (auto const& entry : entries) {
+            HomeColumnRow row;
+            row.kind = HomeColumnRow::Item;
+            row.section = section;
+            row.entry = entry;
+            row.key = std::to_wstring(section) + L"." + entry.path;
+            rows.push_back(std::move(row));
+        }
+    };
+    if (column->homeKind == kHomeColumnTag) {
+        HomeColumnRow title;
+        title.kind = HomeColumnRow::Note;
+        title.text = column->homeTag;
+        title.key = L"title";
+        rows.push_back(std::move(title));
+        if (!home.data[0]) {
+            note(0, L"home.loading");
+        } else if (home.data[0]->items.empty()) {
+            note(0, home.data[0]->indexing ? L"home.indexing" : L"home.empty");
+        } else {
+            items(0, home.data[0]->items);
+        }
+        return rows;
+    }
+    const wchar_t* titles[kHomeSections] = {L"home.quickaccess", L"home.drives", L"home.network", L"home.tags", L"home.recent"};
+    for (int i : HomeOrder()) {
+        if (!HomeSectionWanted(i)) {
+            continue;
+        }
+        HomeColumnRow header;
+        header.kind = HomeColumnRow::Header;
+        header.section = i;
+        header.text = Str(titles[i]);
+        header.key = std::to_wstring(i) + L".header";
+        rows.push_back(std::move(header));
+        if (HomeSectionCollapsed(kHomeSectionIds[i])) {
+            continue;
+        }
+        HomeData const* data = home.data[i].get();
+        if (!data) {
+            note(i, L"home.loading");
+        } else if (i == kHomeTags) {
+            for (auto const& tag : data->tags) {
+                HomeColumnRow row;
+                row.kind = HomeColumnRow::Tag;
+                row.section = i;
+                row.text = tag.name;
+                row.colour = tag.colour;
+                row.count = tag.count;
+                row.key = L"tag." + tag.name;
+                rows.push_back(std::move(row));
+            }
+            if (data->tags.empty()) {
+                note(i, L"home.notags");
+            }
+        } else if (data->items.empty() && i == kHomeNetwork) {
+            HomeColumnRow row;
+            row.kind = HomeColumnRow::Banner;
+            row.section = i;
+            row.text = Str(L"home.network.empty");
+            row.key = L"network.banner";
+            rows.push_back(std::move(row));
+        } else if (data->items.empty()) {
+            note(i, L"home.empty");
+        } else {
+            items(i, data->items);
+        }
+    }
+    if (rows.empty()) {  // Every section is hidden.
+        HomeColumnRow row;
+        row.kind = HomeColumnRow::Reveal;
+        row.text = Str(L"home.showsections");
+        row.key = L"reveal";
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+// Makes the list again when what it shows changed, keeping the selected row.
+void HomeColumnRender(WindowState* state, Column* column) {
+    if (!column->homeColumn || !column->list) {
+        return;
+    }
+    HomeColumn& home = *column->homeColumn;
+    auto rows = HomeColumnRows(column);
+    bool dark = LabelsDarkTheme();
+    std::wstring signature = dark ? L"d" : L"l";
+    for (auto const& row : rows) {
+        signature += L'|' + row.key + L'?' + row.text + L'?' + row.entry.name + L'?' + std::to_wstring(row.entry.free >> 26) +
+                     L'?' + std::to_wstring(row.count) + L'?' + std::to_wstring(row.colour) +
+                     (row.kind == HomeColumnRow::Header && HomeSectionCollapsed(kHomeSectionIds[row.section]) ? L"c" : L"");
+    }
+    if (signature == home.signature) {
+        return;
+    }
+    home.signature = signature;
+    int selected = column->list.SelectedIndex();
+    std::wstring key = selected >= 0 && selected < (int)home.rows.size() ? home.rows[selected].key : std::wstring();
+    bool focused = false;
+    try {
+        if (auto root = column->list.XamlRoot()) {
+            mux::DependencyObject node = mux::Input::FocusManager::GetFocusedElement(root).try_as<mux::DependencyObject>();
+            for (int i = 0; node && i < 20 && !focused; i++) {
+                focused = node.try_as<muxc::ListView>() == column->list;
+                node = mux::Media::VisualTreeHelper::GetParent(node);
+            }
+        }
+    } catch (...) {
+    }
+    home.rendering = true;
+    try {
+        column->list.Items().Clear();
+        home.rows = std::move(rows);
+        int again = -1;
+        for (size_t i = 0; i < home.rows.size(); i++) {
+            auto const& row = home.rows[i];
+            bool collapsed = row.kind == HomeColumnRow::Header && HomeSectionCollapsed(kHomeSectionIds[row.section]);
+            column->list.Items().Append(HomeColumnItem(row, collapsed, dark));
+            if (row.key == key) {
+                again = (int)i;
+            }
+        }
+        column->list.SelectedIndex(again);
+        if (focused) {
+            column->list.Focus(mux::FocusState::Programmatic);
+        }
+    } catch (...) {
+        LogHresult(L"showing a Home column");
+    }
+    home.rendering = false;
+    UpdatePill(state, false);
+}
+
+// ---- Loading ----
+
+void HomeColumnLoad(WindowState* state, Column* column) {
+    if (!column->homeColumn || !state->queue || column->loading || g_unloading) {
+        return;
+    }
+    double scale = 1.0;
+    try {
+        if (state->xamlRoot) {
+            scale = state->xamlRoot.RasterizationScale();
+        }
+    } catch (...) {
+    }
+    int small = (int)std::lround(16.0 * scale);
+    size_t recentLimit = (size_t)g_homeRecentLimit;
+    int kind = column->homeKind;
+    std::wstring tag = column->homeTag;
+    std::array<bool, kHomeSections> read{};
+    int last = -1;  // The last section read: the column has loaded when it arrives.
+    for (int i = 0; i < kHomeSections; i++) {
+        read[i] = kind == kHomeColumnTag ? i == 0
+                                         : HomeSectionWanted(i) && !HomeSectionCollapsed(kHomeSectionIds[i]);
+        if (read[i]) {
+            last = i;
+        }
+    }
+    if (last < 0) {
+        column->filled = true;
+        column->homeColumn->loadedAt = GetTickCount64();
+        HomeColumnRender(state, column);  // Hidden or shown in another window.
+        return;
+    }
+    if (kind == kHomeColumnRoot && g_labels) {
+        TagIndexStart();
+    }
+    unsigned generation = column->generation;
+    mud::DispatcherQueue queue = state->queue;
+    column->homeColumn->loadedAt = GetTickCount64();
+    column->loading = StartModThread([state, queue, generation, kind, tag, read, last, small, recentLimit]() {
+        HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        for (int i = 0; i <= last && !g_unloading; i++) {
+            if (!read[i]) {
+                continue;
+            }
+            auto data = std::make_shared<HomeData>();
+            try {
+                if (kind == kHomeColumnTag) {
+                    data->indexing = !TagIndexReady();
+                    auto files = TagIndexFiles(tag);
+                    for (size_t f = 0; f < files.size() && f < kHomeTagColumnLimit && !g_unloading; f++) {
+                        data->items.push_back(HomePathEntry(files[f].path, files[f].isFolder, small));
+                    }
+                } else if (i == kHomeQuickAccess) {
+                    HomeReadQuickAccess(data.get(), small);
+                } else if (i == kHomeDrives) {
+                    HomeReadDrives(data.get(), small, false);
+                } else if (i == kHomeNetwork) {
+                    HomeReadNetwork(data.get(), small);
+                } else if (i == kHomeTags) {
+                    HomeReadTags(data.get(), small, 0);
+                } else {
+                    HomeReadRecent(data.get(), small, recentLimit);
+                }
+            } catch (...) {
+                LogHresult(L"reading a Home column");
+            }
+            if (g_unloading) {
+                break;
+            }
+            try {
+                queue.TryEnqueue([state, generation, i, data, done = i == last]() {
+                    if (g_unloading || StateForThisThread(false) != state) {
+                        return;
+                    }
+                    for (auto& open : state->columns) {
+                        if (open->homeKind && open->generation == generation && open->homeColumn) {
+                            open->homeColumn->data[i] = data;
+                            open->filled = true;
+                            if (done) {
+                                open->loading = false;
+                            }
+                            try {
+                                HomeColumnRender(state, open.get());
+                            } catch (...) {
+                                LogHresult(L"filling a Home column");
+                            }
+                            return;
+                        }
+                    }
+                });
+            } catch (...) {
+            }
+        }
+        if (SUCCEEDED(init)) {
+            CoUninitialize();
+        }
+    });
+}
+
+// Read again now and then while the window is in front.
+void HomeColumnsRefresh(WindowState* state) {
+    if (!state->on || state->softHidden || GetForegroundWindow() != state->topLevel) {
+        return;
+    }
+    ULONGLONG now = GetTickCount64();
+    for (auto& column : state->columns) {
+        if (column->homeKind && column->homeColumn && now - column->homeColumn->loadedAt >= 10000) {
+            HomeColumnLoad(state, column.get());
+        }
+    }
+}
+
+// ---- Choosing ----
+
+void HomeColumnDropAfter(WindowState* state, int index) {
+    state->building = true;
+    RemoveColumnsFrom(state, index + 1);
+    state->building = false;
+}
+
+// A row was chosen: what it leads to shows in the next column.
+void HomeColumnChoose(WindowState* state, int index, int rowIndex) {
+    Column* column = state->columns[index].get();
+    if (!column->homeColumn || column->homeColumn->rendering || state->building) {
+        return;
+    }
+    if (rowIndex < 0 || rowIndex >= (int)column->homeColumn->rows.size()) {
+        return;
+    }
+    HomeColumnRow row = column->homeColumn->rows[rowIndex];  // A copy: the list may be made again below.
+    state->pendingNav.reset();
+    state->selectFolder.reset();
+    state->selectChild.reset();
+    state->selectExtra.clear();
+    Column* next = index + 1 < (int)state->columns.size() ? state->columns[index + 1].get() : nullptr;
+    if (row.kind == HomeColumnRow::Tag) {
+        if (!next || next->homeKind != kHomeColumnTag || next->homeTag != row.text) {
+            HomeColumnDropAfter(state, index);
+            AddColumn(state, Pidl(ILClone(column->folder.get())), false, false, kHomeColumnTag, row.text);
+        }
+    } else if (row.kind == HomeColumnRow::Item && row.entry.folder && row.entry.pidl) {
+        if (!next || next->homeKind || !ILIsEqual(next->folder.get(), row.entry.pidl.get())) {
+            HomeColumnDropAfter(state, index);
+            AddColumn(state, Pidl(ILClone(row.entry.pidl.get())));
+        }
+    } else if (row.kind == HomeColumnRow::Item) {
+        HomeColumnDropAfter(state, index);
+    }
+    SetActiveColumn(state, index);
+    if (column->homeKind == kHomeColumnRoot) {
+        ScheduleNavigation(state, column->folder.get());  // Explorer's view comes back to Home when it was deeper.
+    }
+}
+
+// The keyboard goes into the next column, on its first item.
+void HomeColumnEnterNext(WindowState* state, int index) {
+    if (index + 1 >= (int)state->columns.size()) {
+        return;
+    }
+    Column* next = state->columns[index + 1].get();
+    if (next->list.SelectedIndex() < 0) {
+        if (next->homeKind && next->homeColumn) {
+            for (size_t i = 0; i < next->homeColumn->rows.size(); i++) {
+                if (next->homeColumn->rows[i].kind == HomeColumnRow::Item) {
+                    next->list.SelectedIndex((int)i);
+                    break;
+                }
+            }
+        } else {
+            for (size_t i = 0; i < next->rowToEntry.size(); i++) {
+                if (next->rowToEntry[i] >= 0) {
+                    next->list.SelectedIndex((int)i);
+                    break;
+                }
+            }
+        }
+    }
+    SetActiveColumn(state, index + 1);
+    next->list.Focus(mux::FocusState::Keyboard);
+    state->focusColumn = next;
+    state->focusUntil = GetTickCount64() + 1500;
+}
+
+void HomeColumnToggle(WindowState* state, int index, int section) {
+    Column* column = state->columns[index].get();
+    bool collapse = !HomeSectionCollapsed(kHomeSectionIds[section]);
+    HomeSetSectionCollapsed(kHomeSectionIds[section], collapse);
+    HomeColumnRender(state, column);
+    if (!collapse) {
+        HomeColumnLoad(state, column);
+    }
+}
+
+// Whether an event came from a button inside a row (the menu of a header, the banner's Disable).
+bool HomeColumnOnButton(Inspectable const& source) {
+    mux::DependencyObject node = source.try_as<mux::DependencyObject>();
+    for (int i = 0; node && i < 20; i++) {
+        if (node.try_as<muxc::ListViewItem>()) {
+            return false;
+        }
+        if (node.try_as<muxc::Button>()) {
+            return true;
+        }
+        node = mux::Media::VisualTreeHelper::GetParent(node);
+    }
+    return false;
+}
+
+// The row of a list that an event came from, or -1.
+int HomeColumnRowAt(muxc::ListView const& list, Inspectable const& source) {
+    mux::DependencyObject node = source.try_as<mux::DependencyObject>();
+    for (int i = 0; node && i < 20; i++) {
+        if (auto item = node.try_as<muxc::ListViewItem>()) {
+            return list.IndexFromContainer(item);
+        }
+        node = mux::Media::VisualTreeHelper::GetParent(node);
+    }
+    return -1;
+}
+
+bool HomeColumnOf(Inspectable const& sender, WindowState** state, muxc::ListView* list, int* index) {
+    *state = StateForThisThread(false);
+    *list = sender.try_as<muxc::ListView>();
+    if (g_unloading || !*state || !(*state)->on || !*list) {
+        return false;
+    }
+    *index = ColumnIndexOfList(*state, *list);
+    return *index >= 0 && (*state)->columns[*index]->homeKind && (*state)->columns[*index]->homeColumn;
+}
+
+// The row under a height of the list. By place, as the pressed row keeps the pointer until it is let go.
+int HomeColumnRowUnder(muxc::ListView const& list, float y) {
+    for (uint32_t i = 0; i < list.Items().Size(); i++) {
+        auto item = list.ContainerFromIndex((int)i).try_as<mux::FrameworkElement>();
+        if (!item) {
+            continue;
+        }
+        float top = item.TransformToVisual(list).TransformPoint(winrt::Windows::Foundation::Point{0, 0}).Y;
+        if (y >= top && y < top + item.ActualHeight()) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+// A section's header dragged with the mouse onto another section's rows moves it there.
+void HomeColumnWireDrag(muxc::ListView const& list) {
+    AddRouted(list, mux::UIElement::PointerPressedEvent(), winrt::box_value(mux::Input::PointerEventHandler(
+        [](Inspectable const& sender, mux::Input::PointerRoutedEventArgs const& args) {
+            WindowState* now;
+            muxc::ListView from{nullptr};
+            int index;
+            if (!HomeColumnOf(sender, &now, &from, &index)) {
+                return;
+            }
+            auto home = now->columns[index]->homeColumn;
+            auto point = args.GetCurrentPoint(from);
+            int row = HomeColumnRowAt(from, args.OriginalSource());
+            home->dragging = false;
+            home->dragSection = point.Properties().IsLeftButtonPressed() && row >= 0 && row < (int)home->rows.size() &&
+                                        home->rows[row].kind == HomeColumnRow::Header
+                                    ? home->rows[row].section
+                                    : -1;
+            home->dragStartY = point.Position().Y;
+        })));
+    AddRouted(list, mux::UIElement::PointerMovedEvent(), winrt::box_value(mux::Input::PointerEventHandler(
+        [](Inspectable const& sender, mux::Input::PointerRoutedEventArgs const& args) {
+            WindowState* now;
+            muxc::ListView from{nullptr};
+            int index;
+            if (!HomeColumnOf(sender, &now, &from, &index)) {
+                return;
+            }
+            auto home = now->columns[index]->homeColumn;
+            auto point = args.GetCurrentPoint(from);
+            if (home->dragSection >= 0 && point.Properties().IsLeftButtonPressed() &&
+                std::fabs(point.Position().Y - home->dragStartY) >= 8) {
+                home->dragging = true;
+            }
+        })));
+    AddRouted(list, mux::UIElement::PointerReleasedEvent(), winrt::box_value(mux::Input::PointerEventHandler(
+        [](Inspectable const& sender, mux::Input::PointerRoutedEventArgs const& args) {
+            WindowState* now;
+            muxc::ListView from{nullptr};
+            int index;
+            if (!HomeColumnOf(sender, &now, &from, &index)) {
+                return;
+            }
+            auto home = now->columns[index]->homeColumn;
+            int section = home->dragging ? home->dragSection : -1;
+            if (home->dragging) {
+                home->draggedAt = GetTickCount64();
+            }
+            home->dragSection = -1;
+            home->dragging = false;
+            int row = section >= 0 ? HomeColumnRowUnder(from, args.GetCurrentPoint(from).Position().Y) : -1;
+            if (section >= 0 && row >= 0 && row < (int)home->rows.size() && home->rows[row].section >= 0) {
+                int target = home->rows[row].section;
+                HomeQueued([section, target](WindowState* state) { HomeDropSection(state, section, target); });
+            }
+        })));
+}
+
+void HomeColumnAttach(WindowState* state, Column* column) {
+    column->homeColumn = std::make_shared<HomeColumn>();
+    column->generation = ++state->nextGeneration;
+    auto list = column->list;
+    Keep(list, list.SelectionChanged(winrt::auto_revoke, [](Inspectable const& sender, muxc::SelectionChangedEventArgs const&) {
+        WindowState* now;
+        muxc::ListView from{nullptr};
+        int index;
+        try {
+            if (HomeColumnOf(sender, &now, &from, &index)) {
+                HomeColumnChoose(now, index, from.SelectedIndex());
+            }
+        } catch (...) {
+            LogHresult(L"choosing in a Home column");
+        }
+    }));
+    Keep(list, list.Tapped(winrt::auto_revoke, [](Inspectable const& sender, mux::Input::TappedRoutedEventArgs const& args) {
+        WindowState* now;
+        muxc::ListView from{nullptr};
+        int index;
+        try {
+            if (!HomeColumnOf(sender, &now, &from, &index) || HomeColumnOnButton(args.OriginalSource())) {
+                return;
+            }
+            int row = HomeColumnRowAt(from, args.OriginalSource());
+            auto home = now->columns[index]->homeColumn;
+            if (row < 0 || row >= (int)home->rows.size()) {
+                SetActiveColumn(now, index);
+                return;
+            }
+            HomeColumnRow chosen = home->rows[row];
+            if (chosen.kind == HomeColumnRow::Header) {
+                if (GetTickCount64() - home->draggedAt < 300) {
+                    return;  // The end of a drag of this header.
+                }
+                SetActiveColumn(now, index);
+                HomeColumnToggle(now, index, chosen.section);
+                return;
+            }
+            HomeColumnChoose(now, index, row);  // Also a row that was selected already.
+            // A recent file, with "single-click to open". A tag's files open on a double click, as in any column.
+            if (now->columns[index]->homeKind == kHomeColumnRoot && chosen.kind == HomeColumnRow::Item && !chosen.entry.folder &&
+                !HomeDoubleClick()) {
+                HomeOpen(now, chosen.entry);
+            }
+        } catch (...) {
+            LogHresult(L"a click in a Home column");
+        }
+    }));
+    Keep(list, list.DoubleTapped(winrt::auto_revoke,
+                                 [](Inspectable const& sender, mux::Input::DoubleTappedRoutedEventArgs const& args) {
+        WindowState* now;
+        muxc::ListView from{nullptr};
+        int index;
+        try {
+            if (!HomeColumnOf(sender, &now, &from, &index)) {
+                return;
+            }
+            args.Handled(true);
+            int row = HomeColumnRowAt(from, args.OriginalSource());
+            auto home = now->columns[index]->homeColumn;
+            if (row < 0 || row >= (int)home->rows.size()) {
+                return;
+            }
+            HomeColumnRow chosen = home->rows[row];
+            if (chosen.kind == HomeColumnRow::Item && !chosen.entry.folder &&
+                (now->columns[index]->homeKind == kHomeColumnTag || HomeDoubleClick())) {
+                HomeOpen(now, chosen.entry);
+            }
+        } catch (...) {
+            LogHresult(L"a double click in a Home column");
+        }
+    }));
+    Keep(list, list.PreviewKeyDown(winrt::auto_revoke,
+                                   [](Inspectable const& sender, mux::Input::KeyRoutedEventArgs const& args) {
+        using winrt::Windows::System::VirtualKey;
+        WindowState* now;
+        muxc::ListView from{nullptr};
+        int index;
+        try {
+            if (!HomeColumnOf(sender, &now, &from, &index)) {
+                return;
+            }
+            auto key = args.Key();
+            if (key == VirtualKey::Left) {
+                args.Handled(true);
+                if (index > 0) {
+                    SetActiveColumn(now, index - 1);
+                    now->columns[index - 1]->list.Focus(mux::FocusState::Keyboard);
+                    now->focusColumn = now->columns[index - 1].get();
+                    now->focusUntil = GetTickCount64() + 1500;
+                }
+                return;
+            }
+            if (key != VirtualKey::Right && key != VirtualKey::Enter) {
+                return;
+            }
+            args.Handled(true);
+            int row = from.SelectedIndex();
+            auto home = now->columns[index]->homeColumn;
+            if (row < 0 || row >= (int)home->rows.size()) {
+                return;
+            }
+            HomeColumnRow chosen = home->rows[row];
+            if (chosen.kind == HomeColumnRow::Note || chosen.kind == HomeColumnRow::Banner) {
+                return;
+            }
+            if (chosen.kind == HomeColumnRow::Reveal) {
+                if (auto item = from.ContainerFromIndex(row).try_as<mux::FrameworkElement>()) {
+                    HomeSectionsMenu(item, winrt::Windows::Foundation::Point{0, (float)item.ActualHeight()});
+                }
+                return;
+            }
+            if (chosen.kind == HomeColumnRow::Header) {
+                HomeColumnToggle(now, index, chosen.section);
+            } else if (chosen.kind == HomeColumnRow::Item && !chosen.entry.folder) {
+                if (key == VirtualKey::Enter) {
+                    HomeOpen(now, chosen.entry);
+                }
+            } else {
+                HomeColumnChoose(now, index, row);
+                HomeColumnEnterNext(now, index);
+            }
+        } catch (...) {
+            LogHresult(L"a key in a Home column");
+        }
+    }));
+    Keep(list, list.RightTapped(winrt::auto_revoke,
+                                [](Inspectable const& sender, mux::Input::RightTappedRoutedEventArgs const& args) {
+        WindowState* now;
+        muxc::ListView from{nullptr};
+        int index;
+        try {
+            if (!HomeColumnOf(sender, &now, &from, &index)) {
+                return;
+            }
+            args.Handled(true);
+            SetActiveColumn(now, index);
+            int row = HomeColumnRowAt(from, args.OriginalSource());
+            auto home = now->columns[index]->homeColumn;
+            if (row < 0 || row >= (int)home->rows.size()) {
+                if (now->columns[index]->homeKind == kHomeColumnRoot) {
+                    HomeSectionsMenu(from, args.GetPosition(from));  // The empty space under the rows.
+                }
+                return;
+            }
+            HomeColumnRow chosen = home->rows[row];
+            auto item = from.ContainerFromIndex(row).try_as<mux::FrameworkElement>();
+            if (!item) {
+                return;
+            }
+            if (chosen.kind == HomeColumnRow::Header) {
+                HomeSectionMenu(chosen.section, item);
+            } else if (chosen.kind == HomeColumnRow::Tag) {
+                HomeTagMenu(now, chosen.text, item, args.GetPosition(item));
+            } else if (chosen.kind == HomeColumnRow::Item) {
+                HomeItemMenu(now, chosen.entry, chosen.section == kHomeQuickAccess && now->columns[index]->homeKind == kHomeColumnRoot,
+                             item, args.GetPosition(item), nullptr);
+            }
+        } catch (...) {
+            LogHresult(L"the menu of a Home column");
+        }
+    }));
+    HomeColumnWireDrag(list);
+    HomeColumnRender(state, column);
+    HomeColumnLoad(state, column);
+}
+
+// The menus of the Home page and of its columns: the shell's menu of an item, a tag's menu, a section's menu (Move up, Move
+// down, Disable for Network), and the prompts of a tag's Rename and Delete where there is no sidebar to hold them.
+
+// Reads again, a moment from now, what a command may have changed.
+void HomeRefreshSoon(WindowState* state) {
+    if (!state || g_unloading) {
+        return;
+    }
+    ULONGLONG now = GetTickCount64();
+    if (state->home) {
+        state->home->reloadAt = now + 900;
+    }
+    for (auto& column : state->columns) {
+        if (column->homeKind && column->homeColumn) {
+            column->homeColumn->loadedAt = now - 9100;
+        }
+    }
+}
+
+// Where a tag's prompt goes when the sidebar is off: what is on screen.
+mux::FrameworkElement TagsFallbackAnchor(WindowState* state) {
+    if (state->tagView && state->tagView->active && state->tagView->root) {
+        return state->tagView->root;
+    }
+    if (state->home && state->home->shown && state->home->root) {
+        return state->home->root;
+    }
+    if (state->on && state->rootGrid) {
+        return state->rootGrid;
+    }
+    return nullptr;
+}
+
+// A section hidden or shown from the page: both views follow at once.
+void HomeShowSection(WindowState* state, int section, bool show) {
+    HomeStoreHidden(section, !show);
+    if (state->home && state->home->stack) {
+        HomeRefresh(state, state->home, false);  // Sets what shows, and reads what has nothing yet.
+    }
+    for (auto& column : state->columns) {
+        if (column->homeKind == kHomeColumnRoot) {
+            HomeColumnRender(state, column.get());
+            HomeColumnLoad(state, column.get());
+        }
+    }
+}
+
+// The order changed: the page and the column follow.
+void HomeOrderChanged(WindowState* state) {
+    if (state->home) {
+        HomeApplyOrder(state->home);
+    }
+    for (auto& column : state->columns) {
+        if (column->homeKind == kHomeColumnRoot) {
+            HomeColumnRender(state, column.get());
+        }
+    }
+}
+
+void HomeSaveOrder(WindowState* state, std::vector<int> const& order) {
+    std::vector<std::wstring> ids;
+    for (int section : order) {
+        ids.push_back(kHomeSectionIds[section]);
+    }
+    ModListSave(L"home.order", ids);
+    HomeOrderChanged(state);
+}
+
+// One step up or down among the sections that show.
+void HomeMoveSection(WindowState* state, int section, int delta) {
+    auto order = HomeOrder();
+    int to = HomeOrderStep(order, section, delta, HomeSectionWanted);
+    if (to >= 0) {
+        HomeSaveOrder(state, HomeOrderMoved(order, section, to));
+    }
+}
+
+// A section's header let go on another's: it takes that place.
+void HomeDropSection(WindowState* state, int section, int target) {
+    auto order = HomeOrder();
+    for (size_t i = 0; i < order.size(); i++) {
+        if (order[i] == target && section != target) {
+            HomeSaveOrder(state, HomeOrderMoved(order, section, (int)i));
+            return;
+        }
+    }
+}
+
+// Runs a menu's choice after the menu has closed, on the window's thread.
+void HomeQueued(std::function<void(WindowState*)> work) {
+    WindowState* state = StateForThisThread(false);
+    if (!state || !state->queue || g_unloading) {
+        return;
+    }
+    state->queue.TryEnqueue([state, work]() {
+        if (g_unloading || StateForThisThread(false) != state) {
+            return;
+        }
+        try {
+            work(state);
+        } catch (...) {
+            LogHresult(L"a choice of a Home menu");
+        }
+    });
+}
+
+// The five sections, in the user's order, ticked while they show.
+template <typename Items>
+void HomeFillSections(Items items) {
+    const wchar_t* titles[kHomeSections] = {L"home.quickaccess", L"home.drives", L"home.network", L"home.tags", L"home.recent"};
+    for (int section : HomeOrder()) {
+        muxc::ToggleMenuFlyoutItem item;
+        item.Text(Str(titles[section]));
+        item.IsChecked(HomeSectionWanted(section));
+        item.IsEnabled(HomeSectionAllowed(section));
+        Keep(item, item.Click(winrt::auto_revoke, [section](Inspectable const& sender, mux::RoutedEventArgs const&) {
+            auto self = sender.try_as<muxc::ToggleMenuFlyoutItem>();
+            if (!self) {
+                return;
+            }
+            bool show = self.IsChecked();
+            HomeQueued([section, show](WindowState* now) { HomeShowSection(now, section, show); });
+        }));
+        items.Append(item);
+    }
+}
+
+void HomeSectionsMenu(mux::FrameworkElement const& anchor, winrt::Windows::Foundation::Point at) {
+    muxc::MenuFlyout menu;
+    HomeFillSections(menu.Items());
+    muxc::Primitives::FlyoutShowOptions options;
+    options.Position(at);
+    menu.ShowAt(anchor, options);
+}
+
+void HomeSectionMenu(int section, mux::FrameworkElement const& anchor) {
+    muxc::MenuFlyout menu;
+    auto add = [&](const wchar_t* text, std::function<void(WindowState*)> work) {
+        muxc::MenuFlyoutItem item;
+        item.Text(Str(text));
+        Keep(item, item.Click(winrt::auto_revoke, [work](Inspectable const&, mux::RoutedEventArgs const&) { HomeQueued(work); }));
+        menu.Items().Append(item);
+    };
+    add(L"home.moveup", [section](WindowState* now) { HomeMoveSection(now, section, -1); });
+    add(L"home.movedown", [section](WindowState* now) { HomeMoveSection(now, section, 1); });
+    add(L"home.hide", [section](WindowState* now) { HomeShowSection(now, section, false); });
+    menu.Items().Append(muxc::MenuFlyoutSeparator());
+    muxc::MenuFlyoutSubItem sections;
+    sections.Text(Str(L"home.sections"));
+    HomeFillSections(sections.Items());
+    menu.Items().Append(sections);
+    menu.ShowAt(anchor);
+}
+
+// Rename in a small box over `anchor`: the list of tags and the sidebar have their own, the Home page has none.
+void HomePromptRename(WindowState* state, std::wstring const& name, mux::FrameworkElement const& anchor) {
+    if (!anchor) {
+        return;
+    }
+    auto box = LoadXaml(std::wstring(L"<TextBox ") + kXamlNs + L" MaxLength='" + std::to_wstring(kLabelsMaxName) +
+                        L"' MinWidth='200' AutomationProperties.AutomationId='HomeTagRename'/>")
+                   .as<muxc::TextBox>();
+    box.Text(name);
+    muxc::Flyout flyout;
+    flyout.Content(box);
+    auto accept = TagsRenameAccept(state, name);
+    Keep(box, box.KeyDown(winrt::auto_revoke, [accept](Inspectable const& sender, mux::Input::KeyRoutedEventArgs const& args) {
+        auto self = sender.try_as<muxc::TextBox>();
+        WindowState* now = StateForThisThread(false);
+        if (!self || !now || g_unloading || args.Key() != winrt::Windows::System::VirtualKey::Enter) {
+            return;
+        }
+        args.Handled(true);
+        std::wstring typed = LabelsTrim(std::wstring(self.Text()));
+        if (typed.empty()) {
+            return;
+        }
+        std::wstring wrong = accept(typed);
+        if (!wrong.empty()) {
+            muxc::ToolTipService::SetToolTip(self, winrt::box_value(winrt::hstring{wrong}));
+            self.Header(winrt::box_value(winrt::hstring{wrong}));
+            return;
+        }
+        TagsClosePrompt();
+        HomeRefreshSoon(now);
+    }));
+    TagsShowFlyout(anchor, flyout);
+    box.Focus(mux::FocusState::Programmatic);
+    box.SelectAll();
+}
+
+// Open, Open in new tab, Rename, Colour, Hide, Delete: the sidebar's own menu of a tag.
+void HomeTagMenu(WindowState* state, std::wstring const& name, mux::FrameworkElement const& anchor,
+                 winrt::Windows::Foundation::Point at) {
+    muxc::MenuFlyout menu;
+    winrt::weak_ref<mux::FrameworkElement> weak = anchor;
+    TagsMenuItemsFor(
+        state, menu.Items(), TagsDefOf(name), true,
+        [state, weak](std::wstring const& chosen) {
+            HomeQueued([chosen, weak](WindowState* now) { HomePromptRename(now, chosen, weak.get()); });
+        },
+        [weak](std::wstring const& chosen) {
+            HomeQueued([chosen, weak](WindowState* now) { TagsConfirmDelete(now, chosen, weak.get()); });
+        });
+    // A recolour or a hide is read back.
+    Keep(menu, menu.Closed(winrt::auto_revoke, [](Inspectable const&, Inspectable const&) {
+        HomeRefreshSoon(StateForThisThread(false));
+    }));
+    muxc::Primitives::FlyoutShowOptions options;
+    options.Position(at);
+    menu.ShowAt(anchor, options);
+}
+
+// The shell's menu of a file, folder or drive, with the mod's own rows. `host` is the island's window, null in the columns.
+void HomeItemMenu(WindowState* state, HomeEntry const& entry, bool pinned, mux::FrameworkElement const& anchor,
+                  winrt::Windows::Foundation::Point at, HWND host) {
+    if (!entry.pidl || !anchor) {
+        return;
+    }
+    MenuItemSet set;
+    if (!MenuItemSetAdd(set, entry.pidl.get(), entry.path, entry.folder)) {
+        return;
+    }
+    if (pinned) {
+        set.hideVerbs = {L"unpinfromhome", L"pintohome"};
+        MenuItemSet::Extra unpin;
+        unpin.text = Str(L"sidebar.unpin");
+        unpin.glyph = L"\uE77A";
+        std::wstring path = entry.path;
+        unpin.action = [path]() {
+            FavoritesPinLater({path}, false);
+            HomeRefreshSoon(StateForThisThread(false));
+        };
+        set.extras.push_back(std::move(unpin));
+    }
+    if (entry.path.size() == 3 && entry.path[1] == L':') {
+        UINT type = GetDriveTypeW(entry.path.c_str());
+        if (type == DRIVE_REMOVABLE || type == DRIVE_CDROM) {
+            set.promoteVerbs = {L"eject"};
+        }
+    }
+    set.after = []() { HomeRefreshSoon(StateForThisThread(false)); };
+    set.anchor = anchor;
+    set.position = at;
+    set.rowBox = winrt::Windows::Foundation::Rect{0, 0, (float)anchor.ActualWidth(), (float)anchor.ActualHeight()};
+    set.hostWindow = host;
+    set.hostScale = anchor.XamlRoot() ? anchor.XamlRoot().RasterizationScale() : 1.0;
+    ShowItemFlyoutFor(state, std::move(set));
+}
+
 // ---- Window creation ----
 //
 // CommandBarControl_Wave1::OnApplyTemplate runs when a window is built, and
@@ -33082,6 +36240,7 @@ void ReleaseClosedWindow(WindowState* state) {
     RemoveMenuEntry(state);
     ReleaseDetails(state);
     ReleaseSidebar(state);
+    ReleaseHome(state);
     ReleaseEntry(state);
     // The templates and the timers of the restyled menu belong to this thread, which ends with the window.
     g_rowTemplate = nullptr;
@@ -33159,7 +36318,7 @@ void WatchWindowClose(HWND top) {
 }
 
 void OnWindowCreated(Inspectable const& rootObject) {
-    if (g_unloading || (!g_enabled && !g_detailsPane && !g_labels && !g_sidebar)) {
+    if (g_unloading || (!g_enabled && !g_detailsPane && !g_labels && !g_sidebar && !g_homeEnabled)) {
         return;
     }
     auto xamlRoot = rootObject.try_as<mux::XamlRoot>();
@@ -33195,6 +36354,7 @@ void OnWindowCreated(Inspectable const& rootObject) {
     state->entryTimer = timer;
     StartDetails(state);
     StartSidebar(state);
+    StartHome(state);
     Wh_Log(L"window created, window=%p, looking for the View flyout", top);
 }
 
@@ -33479,6 +36639,7 @@ void CloseEverything() {
                     RemoveMenuEntry(state);
                     ReleaseDetails(state);
                     ReleaseSidebar(state);
+                    ReleaseHome(state);
                     ReleaseEntry(state);
                     state->queue = nullptr;
                     delete state;
@@ -33604,8 +36765,15 @@ auto SidebarSettingsNow() {
                            g_sidebarBackground.load(), g_sidebarRoot.load(), colours);
 }
 
+auto HomeSettingsNow() {
+    return std::make_tuple(g_homeEnabled.load(), g_homeBackground.load(), g_homeShowQuickAccess.load(), g_homeShowDrives.load(),
+                           g_homeShowNetwork.load(), g_homeShowTags.load(), g_homeShowRecent.load(), g_homeDensity.load(),
+                           g_homeRecentLimit.load(), g_homeTagPreviewLimit.load());
+}
+
 void LoadSettings() {
     auto sidebarBefore = SidebarSettingsNow();
+    auto homeBefore = HomeSettingsNow();
     g_enabled = SettingBool(L"enabled");
     g_restore = SettingBool(L"restoreOnOpen");
     g_focusRect = SettingBool(L"focusRect");
@@ -33637,6 +36805,7 @@ void LoadSettings() {
         auto own = [](std::wstring const& m) { return m == L"explorer" ? 0 : m == L"theme" ? 1 : m == L"acrylic" ? 2 : m == L"mica" ? 3 : m == L"micaAlt" ? 4 : -1; };
         g_sidebarBackground = own(SettingText(L"sidebarBackground"));
         g_paneBackground = own(SettingText(L"paneBackground"));
+        g_homeBackground = own(SettingText(L"homeBackground"));
     }
     g_styleVersion++;
     int minWidth = SettingInt(L"minWidth");
@@ -33663,6 +36832,18 @@ void LoadSettings() {
     g_sidebarDrivesFlat = SettingBool(L"sidebarDrivesFlat");
     if (SidebarSettingsNow() != sidebarBefore) {
         g_sidebarSettingsVersion++;
+    }
+    g_homeEnabled = SettingBool(L"homeEnabled");
+    g_homeShowQuickAccess = SettingBool(L"homeShowQuickAccess");
+    g_homeShowDrives = SettingBool(L"homeShowDrives");
+    g_homeShowNetwork = SettingBool(L"homeShowNetwork");
+    g_homeShowTags = SettingBool(L"homeShowTags");
+    g_homeShowRecent = SettingBool(L"homeShowRecent");
+    g_homeDensity = SettingText(L"homeDensity") == L"compact" ? 1 : 0;
+    g_homeRecentLimit = std::clamp(SettingInt(L"homeRecentLimit"), 5, 50);
+    g_homeTagPreviewLimit = std::clamp(SettingInt(L"homeTagPreviewLimit"), 0, 20);
+    if (HomeSettingsNow() != homeBefore) {
+        g_homeSettingsVersion++;
     }
     g_previewRedirect = SettingBool(L"previewRedirect");
     g_paneAnim = SettingBool(L"paneAnimation");
@@ -33728,7 +36909,7 @@ void Wh_ModSettingsChanged() {
     if (!g_enabled) {
         // Off means gone: the Columns entry and the panel go from every window. The details pane and the labels
         // stay, as does the sidebar: closing the windows' state would take their handlers with it.
-        if (g_detailsPane || g_labels || g_sidebar) {
+        if (g_detailsPane || g_labels || g_sidebar || g_homeEnabled) {
             ColumnsOffEverywhere();
         } else {
             CloseEverything();

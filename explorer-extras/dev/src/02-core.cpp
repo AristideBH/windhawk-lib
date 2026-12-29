@@ -118,6 +118,18 @@ std::atomic<bool> g_sidebarDrivesCollapsible{false};  // The Drives and devices 
 std::atomic<bool> g_sidebarDrivesFlat{false};         // Drives are listed flat, with no group.
 std::atomic<bool> g_sidebarHeaderHover{false};  // The section headers have a hover background.
 std::atomic<unsigned> g_sidebarSettingsVersion{0};  // Counts the changes of the sidebar's settings: a sidebar made earlier is made again.
+// The Home page (10k).
+std::atomic<bool> g_homeEnabled{false};
+std::atomic<int> g_homeBackground{-1};
+std::atomic<bool> g_homeShowQuickAccess{true};
+std::atomic<bool> g_homeShowDrives{true};
+std::atomic<bool> g_homeShowNetwork{true};
+std::atomic<bool> g_homeShowTags{true};
+std::atomic<bool> g_homeShowRecent{true};
+std::atomic<int> g_homeDensity{0};  // 0 normal, 1 compact.
+std::atomic<int> g_homeRecentLimit{12};
+std::atomic<int> g_homeTagPreviewLimit{6};
+std::atomic<unsigned> g_homeSettingsVersion{0};  // Counts the changes of the Home page's settings.
 std::atomic<bool> g_columnNotice{true};        // A notice in an empty column, and a spinner while one loads.
 std::atomic<bool> g_sidebarKeyboard{false};    // The keyboard stays in the sidebar after a click on a row.
 std::atomic<bool> g_sidebarShortcut{false};  // Ctrl+B shows and hides the navigation pane.

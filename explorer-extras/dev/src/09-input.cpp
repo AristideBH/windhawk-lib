@@ -1224,6 +1224,7 @@ void AbandonWindow(WindowState* state) {
     Wh_Log(L"window closed with the panel on, letting its objects go");
     AbandonDetails(state);
     AbandonSidebar(state);
+    AbandonHome(state);
     state->on = false;
     (void)state->context.release();  // Never destroyed, like the columns.
     (void)state->rename.release();
@@ -1537,6 +1538,9 @@ void SaveTabSnapshot(WindowState* state, HWND tab) {
     snapshot.tab = tab;
     snapshot.active = state->active;
     for (auto& column : state->columns) {
+        if (column->homeKind == 2) {
+            break;  // A tag's list is not kept with the tab.
+        }
         TabColumnSnapshot saved;
         saved.folder.reset(ILClone(column->folder.get()));
         if (column->selectedChild) {
@@ -1550,6 +1554,7 @@ void SaveTabSnapshot(WindowState* state, HWND tab) {
         }
         snapshot.columns.push_back(std::move(saved));
     }
+    snapshot.active = std::min(snapshot.active, (int)snapshot.columns.size() - 1);
     Wh_Log(L"tab left: %d column(s) kept", (int)snapshot.columns.size());
     state->tabSnapshots.push_back(std::move(snapshot));
 }

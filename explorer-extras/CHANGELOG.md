@@ -2,6 +2,39 @@
 
 Versions are the `@version` of the mod. The newest is first. Dates are when the version was tested by the author.
 
+## 1.2.4 (2026-12-29)
+
+- Home sections can be hidden and shown from the page: **Hide section** and a **Sections** list in each section's menu, the same list on a right-click of the empty background, and **Show sections** when everything is hidden. The Home column shares it.
+- The Network banner's **Disable** uses the same choice, so the list brings Network back. Switching the Network setting off and on no longer does.
+
+## 1.2.3 (2026-12-29)
+
+- Home page: each section's menu button now sits at the right edge of its cards, and follows the window's size.
+
+## 1.2.2 (2026-12-29)
+
+- Fixed: "This folder is empty" was drawn over the rows of the Home column and of a tag's column.
+- Home sections can be reordered, by dragging a header or with Move up and Move down in its menu. The page and the Home column share the order.
+- Drag and drop on the Home page: a folder onto Quick access pins it, files onto a tag card get the tag, and files onto a folder or drive card are copied or moved as in Explorer.
+- Right-click menus on the Home page, the Home column and tag columns: the shell's menu, with Unpin from Quick access and Eject; a tag's menu; a section's menu.
+- A tag's Rename and Delete work with the sidebar off.
+- The Network section can be disabled from the Home column too. Compact density also applies to tag cards and all rows.
+
+## 1.2.1 (2026-12-29)
+
+- Home page: cards share the whole width, with even gaps between rows and columns and tighter section spacing.
+- On Home with the Home page on, the View menu greys out the layouts that do nothing there.
+- Columns on Home: the first column lists the Home sections as groups. A folder, drive or network place opens in the next column, and so do a tag's files.
+- The Details pane stays empty while the Home column has the focus.
+
+## 1.2.0 (2026-12-29)
+
+- New, off by default: a redesigned Home page (settings group "Home") with five collapsible widgets: Quick access, Drives (usage bar and free space), Network, Tags (with a preview of each tag's files) and Recent files.
+- It covers Explorer's Home only when the window is already there: "Open File Explorer to" and folder launches are unchanged, and This PC stays native.
+- The Details pane is not shown on the Home page and comes back when you leave it.
+- Cards and rows open with one or two clicks, following Windows' own Folder Options.
+- Columns over Home, drag and drop, reordering and context menus on Home come in later versions.
+
 ## 1.1.11 (2026-12-28)
 
 ### Changed

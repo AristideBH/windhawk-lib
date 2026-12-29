@@ -297,6 +297,9 @@ struct Column {
     muxc::Border pill{nullptr};
     ULONGLONG hoverSince = 0;
     ULONG notifyId = 0;
+    int homeKind = 0;  // A list of the mod's own instead of a folder (10k4): 1 the Home sections, 2 a tag's files.
+    std::wstring homeTag;
+    std::shared_ptr<struct HomeColumn> homeColumn;
 };
 
 struct SiblingHook {
@@ -553,6 +556,7 @@ struct WindowState {
     bool sortMenuDone = false;  // The Sort and group menu has its handler (labels).
     struct TagViewPanel* tagView = nullptr;  // The list of the files of a tag over the file area, 10j4.
     struct SidebarPanel* sidebar = nullptr;  // The sidebar over this window's navigation pane, 10j.
+    struct HomePanel* home = nullptr;  // The Home page over the file area, 10k.
     struct DetailsPane* details = nullptr;  // The merged details pane of this window, 10d.  // The pause between a fade out and the removal of rows.
     // The pill that marks the active column, on a layer over the strip.
     muxc::Canvas overlay{nullptr};
@@ -652,6 +656,21 @@ void ReleaseDetails(WindowState* state);
 void StartSidebar(WindowState* state);    // 10j
 void ReleaseSidebar(WindowState* state);
 void AbandonSidebar(WindowState* state);
+void StartHome(WindowState* state);  // 10k
+void ReleaseHome(WindowState* state);
+void AbandonHome(WindowState* state);
+bool HomeCovering(WindowState* state);
+mux::FrameworkElement TagsFallbackAnchor(WindowState* state);  // 10k5
+void HomePromptRename(WindowState* state, std::wstring const& name, mux::FrameworkElement const& anchor);
+void TagsConfirmDelete(WindowState* state, std::wstring const& name, mux::FrameworkElement const& anchor);  // 10j3
+bool HomeIsHomeFolder(PCIDLIST_ABSOLUTE folder);
+bool HomeTabOnHome(WindowState* state);
+bool HomeColumnsFolder(PCIDLIST_ABSOLUTE folder);  // 10k4
+void HomeColumnAttach(WindowState* state, Column* column);
+void HomeColumnLoad(WindowState* state, Column* column);
+void HomeColumnsRefresh(WindowState* state);
+bool HomeColumnFocused(WindowState* state);
+bool HomeColumnSelectedPaths(WindowState* state, std::vector<std::wstring>* paths);
 
 std::mutex g_statesMutex;
 [[clang::no_destroy]] std::vector<std::unique_ptr<WindowState>> g_states;

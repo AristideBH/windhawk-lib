@@ -69,6 +69,19 @@ A sidebar in place of Explorer's navigation pane, off until you turn on **Replac
 
 More in [`docs/sidebar.md`](docs/sidebar.md).
 
+## Home page
+
+Off by default. Turn on **Replace the Home page** in the settings.
+
+- **Five sections.** Quick access, Drives with their free space, Network, Tags with a preview of each tag's files, and Recent files. Each one collapses, and each can be switched off.
+- **Your choice.** Hide a section from its menu, and bring it back from the **Sections** list (in that menu, or a right-click on the empty background). A section switched off in the settings stays off.
+- **Your order.** Drag a section's header, or use **Move up** and **Move down** in its menu.
+- **Drag and drop.** A folder onto Quick access pins it, files onto a tag card get that tag, and files onto a folder or drive card are copied or moved as in Explorer.
+- **Menus.** Right-click for Explorer's own menu, with **Unpin from Quick access** and **Eject**. A tag has Open, Rename, Colour and Delete.
+- **With Columns.** The first column lists the same sections, and what you choose opens in the next one. Drag and drop is on the page only.
+
+This PC, folders and the *Open File Explorer to* setting of Windows stay as they are.
+
 ## Toolbar tweaks, now elsewhere
 
 Up to 1.0.21 the mod also tightened the toolbar. That part has moved out: the spacing and round corners are a ready-made config for [Windows 11 File Explorer Styler](docs/toolbar-styler.md), and resizing the search box by dragging is the [Explorer Search Box Resize](../explorer-search-box-resize/explorer-search-box-resize.wh.cpp) mod.

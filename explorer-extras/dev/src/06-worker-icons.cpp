@@ -439,6 +439,10 @@ void RequestLoad(WindowState* state, Column* column) {
     if (g_unloading) {
         return;
     }
+    if (column->homeKind) {
+        HomeColumnLoad(state, column);  // Not a shell listing.
+        return;
+    }
     if (!state->worker) {
         state->worker = CreateWorker();
     }

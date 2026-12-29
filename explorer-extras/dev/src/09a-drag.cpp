@@ -55,7 +55,7 @@ Pidl DragTargetFolder(Column* column, int entry) {
 // Whether the dragged items can be dropped there.
 bool DragTargetAllowed(WindowState* state, Column* column, int entry) {
     auto& d = state->drag;
-    if (!d.column) {
+    if (!d.column || column->homeKind) {
         return false;
     }
     if (entry >= 0) {

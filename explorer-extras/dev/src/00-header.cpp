@@ -2,7 +2,7 @@
 // @id              explorer-extras
 // @name            Explorer Extras
 // @description     Additions for File Explorer, one switch per feature: Columns (Miller columns), a details and preview pane (PDF, text, Markdown, images, video, sound), colour labels (tags) on files and folders, and a sidebar of favorites, locations and tags.
-// @version         1.1.11
+// @version         1.2.4
 // @author          AristideBH
 // @github          https://github.com/AristideBH
 // @donateUrl       https://ko-fi.com/aristidebh
@@ -62,6 +62,12 @@ A sidebar in place of Explorer's navigation pane, off until you turn on **Replac
 - **Tag lists.** A tag opens every file that has it, across your local drives. Rename, recolour or delete a tag everywhere at once.
 - **Favorites are Quick access.** Sidebar Favorites are Explorer's own Quick access pins: a pin added or removed in the sidebar stays that way after the mod is disabled or removed.
 - **Background indexing.** With the sidebar on and **Show labels** enabled, the local fixed drives are indexed in the background (at most once a day) to list the files of each tag.
+
+## Home page
+
+Off by default. A Home page of widgets (Quick access, Drives, Network, Tags,
+Recent files) that you can reorder and hide, with drag and drop and right-click menus.
+With Columns, the same sections are the first column.
 
 ## Good to know
 

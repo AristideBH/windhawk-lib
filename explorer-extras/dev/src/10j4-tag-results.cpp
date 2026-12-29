@@ -1394,6 +1394,9 @@ void TagViewBuild(WindowState* state, TagViewPanel* view) {
 
 bool TagViewViewRect(WindowState* state, RECT* rect) {
     HWND view = FindVisibleChild(state->topLevel, L"SHELLDLL_DefView");
+    if (!view) {
+        view = FindVisibleChild(state->topLevel, L"FileExplorer_FolderViewIsland");  // Home, when it has no view window.
+    }
     if (!view || !GetWindowRect(view, rect)) {
         return false;
     }
@@ -1406,7 +1409,7 @@ bool TagViewViewRect(WindowState* state, RECT* rect) {
 void TagViewOpen(WindowState* state, bool tagsMode, std::wstring const& tag) {
     LogVerbose(L"TAGVIEW open tag=%s tags=%d sidebar=%p queue=%d", tag.c_str(), (int)tagsMode, (void*)state->sidebar, state->queue ? 1 : 0);
     SidebarPanel* panel = state->sidebar;
-    if (!panel || !state->queue) {
+    if ((!panel && !state->home) || !state->queue) {  // The Home page opens a tag's list with no sidebar.
         return;
     }
     if (!state->tagView) {
@@ -1476,8 +1479,10 @@ void TagViewOpen(WindowState* state, bool tagsMode, std::wstring const& tag) {
         view->tabWalkAfter = 0;
         view->generation++;
         view->loading = false;
-        panel->viewKey = tagsMode ? std::wstring(L"tags") : L"tag." + tag;
-        panel->lastFolder.reset();
+        if (panel) {
+            panel->viewKey = tagsMode ? std::wstring(L"tags") : L"tag." + tag;
+            panel->lastFolder.reset();
+        }
         RECT rect{};
         if (TagViewViewRect(state, &rect)) {
             view->bridge.MoveAndResize(winrt::Windows::Graphics::RectInt32{rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top});

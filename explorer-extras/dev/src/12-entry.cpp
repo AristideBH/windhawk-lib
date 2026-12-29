@@ -51,8 +51,15 @@ auto SidebarSettingsNow() {
                            g_sidebarBackground.load(), g_sidebarRoot.load(), colours);
 }
 
+auto HomeSettingsNow() {
+    return std::make_tuple(g_homeEnabled.load(), g_homeBackground.load(), g_homeShowQuickAccess.load(), g_homeShowDrives.load(),
+                           g_homeShowNetwork.load(), g_homeShowTags.load(), g_homeShowRecent.load(), g_homeDensity.load(),
+                           g_homeRecentLimit.load(), g_homeTagPreviewLimit.load());
+}
+
 void LoadSettings() {
     auto sidebarBefore = SidebarSettingsNow();
+    auto homeBefore = HomeSettingsNow();
     g_enabled = SettingBool(L"enabled");
     g_restore = SettingBool(L"restoreOnOpen");
     g_focusRect = SettingBool(L"focusRect");
@@ -84,6 +91,7 @@ void LoadSettings() {
         auto own = [](std::wstring const& m) { return m == L"explorer" ? 0 : m == L"theme" ? 1 : m == L"acrylic" ? 2 : m == L"mica" ? 3 : m == L"micaAlt" ? 4 : -1; };
         g_sidebarBackground = own(SettingText(L"sidebarBackground"));
         g_paneBackground = own(SettingText(L"paneBackground"));
+        g_homeBackground = own(SettingText(L"homeBackground"));
     }
     g_styleVersion++;
     int minWidth = SettingInt(L"minWidth");
@@ -122,6 +130,18 @@ void LoadSettings() {
     g_sidebarDrivesFlat = SettingBool(L"sidebarDrivesFlat");
     if (SidebarSettingsNow() != sidebarBefore) {
         g_sidebarSettingsVersion++;
+    }
+    g_homeEnabled = SettingBool(L"homeEnabled");
+    g_homeShowQuickAccess = SettingBool(L"homeShowQuickAccess");
+    g_homeShowDrives = SettingBool(L"homeShowDrives");
+    g_homeShowNetwork = SettingBool(L"homeShowNetwork");
+    g_homeShowTags = SettingBool(L"homeShowTags");
+    g_homeShowRecent = SettingBool(L"homeShowRecent");
+    g_homeDensity = SettingText(L"homeDensity") == L"compact" ? 1 : 0;
+    g_homeRecentLimit = std::clamp(SettingInt(L"homeRecentLimit"), 5, 50);
+    g_homeTagPreviewLimit = std::clamp(SettingInt(L"homeTagPreviewLimit"), 0, 20);
+    if (HomeSettingsNow() != homeBefore) {
+        g_homeSettingsVersion++;
     }
     g_previewRedirect = SettingBool(L"previewRedirect");
     g_paneAnim = SettingBool(L"paneAnimation");
@@ -163,6 +183,7 @@ BOOL Wh_ModInit() {
     FavoritesSelfTest();
     TagsUiSelfTest();
     TagResultsSelfTest();
+    HomeSelfTest();
     TagIndexStart();  // The debug build runs the index for real (the release build starts it with the sidebar, Task 4).
 #endif
 
@@ -203,7 +224,7 @@ void Wh_ModSettingsChanged() {
     if (!g_enabled) {
         // Off means gone: the Columns entry and the panel go from every window. The details pane and the labels
         // stay, as does the sidebar: closing the windows' state would take their handlers with it.
-        if (g_detailsPane || g_labels || g_sidebar) {
+        if (g_detailsPane || g_labels || g_sidebar || g_homeEnabled) {
             ColumnsOffEverywhere();
         } else {
             CloseEverything();

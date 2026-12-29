@@ -368,6 +368,9 @@ double FittedWidth(Column* column) {
 
 // Sets the column's width from its longest names, unless the user sized it.
 void FitWidth(Column* column) {
+    if (column->homeKind) {
+        return;  // No shell entries to measure.
+    }
     if (column->userSized) {
         return;
     }
@@ -858,7 +861,7 @@ void UpdateColumnNotice(Column* column) {
     bool show = false;
     bool spinning = false;
     const wchar_t* text = L"";
-    if (g_columnNotice) {
+    if (g_columnNotice && !column->homeKind) {  // The mod's own lists have their own notes (10k4).
         if (column->loading && !column->filled) {
             if (GetTickCount64() - column->loadStartedAt > 300) {  // A quick folder never flashes it.
                 show = true;
@@ -1967,17 +1970,24 @@ void HarmonizeWidths(WindowState* state) {
     Wh_Log(L"widths harmonized to %d across %d columns", (int)target, (int)state->columns.size());
 }
 
-void AddColumn(WindowState* state, Pidl folder, bool atFront = false, bool archive = false) {
+void AddColumn(WindowState* state, Pidl folder, bool atFront = false, bool archive = false, int homeKind = 0,
+               std::wstring const& homeTag = std::wstring()) {
     auto column = std::make_unique<Column>();
     column->folder = std::move(folder);
-    column->notifyId = WatchFolder(state->notifyWindow, column->folder.get());
+    // Home as the first column is a list of the mod's own (10k4).
+    column->homeKind = homeKind ? homeKind
+                       : (atFront || state->columns.empty()) && HomeColumnsFolder(column->folder.get()) ? 1 : 0;
+    column->homeTag = homeTag;
+    if (!column->homeKind) {
+        column->notifyId = WatchFolder(state->notifyWindow, column->folder.get());
+    }
 
     muxc::ListView list;
     // No fade or slide when rows come and go (a rename, a delete, a new folder): the list changes
     // at once, as Explorer's own does. The default transitions took a quarter of a second.
     list.ItemContainerTransitions(mux::Media::Animation::TransitionCollection());
-    list.Width(g_minWidth);
-    {
+    list.Width(column->homeKind ? std::clamp(240, g_minWidth.load(), g_maxWidth.load()) : g_minWidth.load());
+    if (column->homeKind != 2) {
         FolderMemory memory = GetFolderMemory(PathOf(column->folder.get()));
         if (memory.hasSpec) {
             column->spec = memory.spec;
@@ -2010,8 +2020,9 @@ void AddColumn(WindowState* state, Pidl folder, bool atFront = false, bool archi
     list.UseSystemFocusVisuals(false);
     list.FocusVisualPrimaryThickness(mux::Thickness{0, 0, 0, 0});
     list.FocusVisualSecondaryThickness(mux::Thickness{0, 0, 0, 0});
-    list.SelectionMode(muxc::ListViewSelectionMode::Extended);
+    list.SelectionMode(column->homeKind ? muxc::ListViewSelectionMode::Single : muxc::ListViewSelectionMode::Extended);
     list.Padding(mux::Thickness{5, 12, 10, 4});
+    if (!column->homeKind) {  // The handlers of a shell listing; the mod's own lists have theirs in 10k4.
     column->selectionToken = list.SelectionChanged(
         [](Inspectable const& sender,
            muxc::SelectionChangedEventArgs const&) {
@@ -2316,6 +2327,8 @@ void AddColumn(WindowState* state, Pidl folder, bool atFront = false, bool archi
             }
         });
 
+    }
+
     // The column's right edge: a separator line that can be dragged.
     muxc::Border line;
     line.Width(1);
@@ -2515,7 +2528,11 @@ void AddColumn(WindowState* state, Pidl folder, bool atFront = false, bool archi
         state->strip.Children().Append(cell);
         state->columns.push_back(std::move(column));
     }
-    RequestLoad(state, raw);
+    if (raw->homeKind) {
+        HomeColumnAttach(state, raw);
+    } else {
+        RequestLoad(state, raw);
+    }
 }
 
 // Selects `child` in a column without treating it as a click. Works whether
@@ -2680,6 +2697,11 @@ void RebuildFromExplorer(WindowState* state) {
     size_t old = state->columns.size();
     AddColumn(state, std::move(current), true);
     Column* fresh = state->columns[0].get();
+    if (fresh->homeKind) {
+        state->swapOld = old;  // No listing to wait for: the old columns go at once.
+        CompleteSwap(state);
+        return;
+    }
     if (fresh->cell) {
         fresh->cell.Visibility(mux::Visibility::Collapsed);
     }
@@ -3084,6 +3106,9 @@ void OnRowSelected(muxc::ListView const& list) {
             return;
         }
         Column* column = state->columns[columnIndex].get();
+        if (column->homeKind) {
+            return;  // The mod's own lists choose in 10k4.
+        }
         ShapeSelectionRuns(column, list);
         if (column->focusHeader >= 0) {
             SetHeaderFocus(column, list, -1);  // A row was chosen: the keyboard leaves the header.

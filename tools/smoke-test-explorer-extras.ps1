@@ -171,6 +171,8 @@ $favoritesLine = $lines | Select-String 'FAVORITES SELFTEST' | Select-Object -La
 Check 'sidebar favorites self-test passed' ($favoritesLine -and $favoritesLine.Line -match 'FAVORITES SELFTEST pass') ($(if ($favoritesLine) { $favoritesLine.Line } else { 'no FAVORITES SELFTEST line in the log' }))
 $tagsUiLine = $lines | Select-String 'TAGS UI SELFTEST' | Select-Object -Last 1
 Check 'sidebar tags self-test passed' ($tagsUiLine -and $tagsUiLine.Line -match 'TAGS UI SELFTEST pass') ($(if ($tagsUiLine) { $tagsUiLine.Line } else { 'no TAGS UI SELFTEST line in the log' }))
+$homeLine = $lines | Select-String 'HOME SELFTEST' | Select-Object -Last 1
+Check 'home page self-test passed' ($homeLine -and $homeLine.Line -match 'HOME SELFTEST pass') ($(if ($homeLine) { $homeLine.Line } else { 'no HOME SELFTEST line in the log' }))
 $tagResultsLine = $lines | Select-String 'TAG RESULTS SELFTEST' | Select-Object -Last 1
 Check 'tag results self-test passed' ($tagResultsLine -and $tagResultsLine.Line -match 'TAG RESULTS SELFTEST pass') ($(if ($tagResultsLine) { $tagResultsLine.Line } else { 'no TAG RESULTS SELFTEST line in the log' }))
 Check 'no error line in the log' ($errors.Count -eq 0) ($errors | Select-Object -First 2 | ForEach-Object { $_.Line })

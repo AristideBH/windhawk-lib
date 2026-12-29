@@ -26,6 +26,9 @@
     "sidebar": {
       "name": "Sidebar"
     },
+    "home": {
+      "name": "Home page"
+    },
     "limits": {
       "name": "Limits"
     }
@@ -609,6 +612,136 @@
       "needs": "now"
     },
     {
+      "id": "homeEnabled",
+      "group": "home",
+      "type": "bool",
+      "default": false,
+      "name": "Replace the Home page",
+      "description": "Covers Explorer's Home page with widgets for Quick access, drives, the network, tags and recent files. This PC and folders stay as they are.",
+      "needs": "now"
+    },
+    {
+      "id": "homeBackground",
+      "group": "home",
+      "type": "enum",
+      "default": "same",
+      "options": [
+        {
+          "value": "same",
+          "label": "Same as the Columns panel"
+        },
+        {
+          "value": "explorer",
+          "label": "Explorer colour"
+        },
+        {
+          "value": "theme",
+          "label": "Theme colour"
+        },
+        {
+          "value": "acrylic",
+          "label": "Acrylic"
+        },
+        {
+          "value": "mica",
+          "label": "Mica"
+        },
+        {
+          "value": "micaAlt",
+          "label": "Mica Alt"
+        }
+      ],
+      "name": "Home background",
+      "description": "Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer.",
+      "needs": "now"
+    },
+    {
+      "id": "homeShowQuickAccess",
+      "group": "home",
+      "type": "bool",
+      "default": true,
+      "name": "Quick access widget",
+      "description": "Cards of the folders pinned to Quick access.",
+      "needs": "now"
+    },
+    {
+      "id": "homeShowDrives",
+      "group": "home",
+      "type": "bool",
+      "default": true,
+      "name": "Drives widget",
+      "description": "Cards of the fixed and removable drives, with their free space.",
+      "needs": "now"
+    },
+    {
+      "id": "homeShowNetwork",
+      "group": "home",
+      "type": "bool",
+      "default": true,
+      "name": "Network widget",
+      "description": "Cards of the mapped network drives and network locations. Sections hidden from the page itself come back from its Sections list.",
+      "needs": "now"
+    },
+    {
+      "id": "homeShowTags",
+      "group": "home",
+      "type": "bool",
+      "default": true,
+      "name": "Tags widget",
+      "description": "A card for each tag with a preview of its files. Hidden while labels are off.",
+      "needs": "now"
+    },
+    {
+      "id": "homeShowRecent",
+      "group": "home",
+      "type": "bool",
+      "default": true,
+      "name": "Recent files widget",
+      "description": "The files opened lately, from Windows' Recent folder.",
+      "needs": "now"
+    },
+    {
+      "id": "homeDensity",
+      "group": "home",
+      "type": "enum",
+      "default": "normal",
+      "options": [
+        {
+          "value": "normal",
+          "label": "Normal"
+        },
+        {
+          "value": "compact",
+          "label": "Compact"
+        }
+      ],
+      "name": "Card density",
+      "description": "Compact makes the cards and rows smaller.",
+      "needs": "now"
+    },
+    {
+      "id": "homeRecentLimit",
+      "group": "home",
+      "type": "int",
+      "default": 12,
+      "min": 5,
+      "max": 50,
+      "name": "Recent files shown",
+      "description": "How many files the Recent files widget lists.",
+      "needs": "now"
+    },
+    {
+      "id": "homeTagPreviewLimit",
+      "group": "home",
+      "type": "int",
+      "default": 6,
+      "min": 0,
+      "max": 20,
+      "name": "Files shown per tag card",
+      "description": "How many files each tag card previews.",
+      "needs": "now"
+    },
+    {
       "id": "maxItems",
       "group": "limits",
       "type": "int",
@@ -643,6 +776,24 @@
     }
   ],
   "strings": {
+    "home.hide": "Hide section",
+    "home.sections": "Sections",
+    "home.showsections": "Show sections",
+    "home.moveup": "Move up",
+    "home.movedown": "Move down",
+    "home.loading": "Loading…",
+    "home.quickaccess": "Quick access",
+    "home.drives": "Drives",
+    "home.network": "Network",
+    "home.tags": "Tags",
+    "home.recent": "Recent files",
+    "home.network.empty": "No network drive or network location.",
+    "home.disable": "Disable",
+    "home.seeall": "See all",
+    "home.freeof": "%ls free of %ls",
+    "home.empty": "Nothing to show",
+    "home.indexing": "Indexing…",
+    "home.notags": "No tags yet",
     "sidebar.favorites": "Favorites",
     "sidebar.locations": "Locations",
     "sidebar.tags": "Tags",
@@ -755,6 +906,24 @@
   },
   "fr": {
     "strings": {
+      "home.hide": "Masquer la section",
+      "home.sections": "Sections",
+      "home.showsections": "Afficher des sections",
+      "home.moveup": "Monter",
+      "home.movedown": "Descendre",
+      "home.loading": "Chargement…",
+      "home.quickaccess": "Accès rapide",
+      "home.drives": "Disques",
+      "home.network": "Réseau",
+      "home.tags": "Étiquettes",
+      "home.recent": "Fichiers récents",
+      "home.network.empty": "Aucun lecteur ni emplacement réseau.",
+      "home.disable": "Désactiver",
+      "home.seeall": "Tout afficher",
+      "home.freeof": "%ls libres sur %ls",
+      "home.empty": "Rien à afficher",
+      "home.indexing": "Indexation…",
+      "home.notags": "Aucune étiquette pour le moment",
       "sidebar.favorites": "Favoris",
       "sidebar.locations": "Emplacements",
       "sidebar.tags": "Étiquettes",

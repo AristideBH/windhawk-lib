@@ -84,6 +84,27 @@ void UncheckLayoutEntries(WindowState* state) {
     }
 }
 
+// On Home, with the mod's Home page, Explorer's layouts do nothing that can be seen: they are greyed, except the one in use
+// (or Details while Columns shows, so the user can still leave Columns from the View menu). Elsewhere they are all enabled again.
+void ViewMenuLayoutsForHome(WindowState* state) {
+    try {
+        auto menu = state->openingMenu.get();
+        if (!menu) {
+            return;
+        }
+        auto items = menu.Items();
+        bool home = g_homeEnabled && HomeTabOnHome(state);
+        bool columns = state->on && !state->softHidden;
+        for (uint32_t i = 0; i < 8 && i < items.Size(); i++) {
+            if (auto radio = items.GetAt(i).try_as<muxc::RadioMenuFlyoutItem>()) {
+                radio.IsEnabled(!home || (columns ? i == 5 : radio.IsChecked()));
+            }
+        }
+    } catch (...) {
+        LogHresult(L"the layouts of the View menu on Home");
+    }
+}
+
 // The View menu is about to open: its dots and texts are brought up to date.
 void ViewMenuOpening() {
     WindowState* state = StateForThisThread(false);
@@ -108,6 +129,7 @@ void ViewMenuOpening() {
     } catch (...) {
         LogHresult(L"ViewMenuOpening");
     }
+    ViewMenuLayoutsForHome(state);
     PaneMenuTexts(state, true);
 }
 void AddMenuEntry(WindowState* state, ItemsVector const& items) {

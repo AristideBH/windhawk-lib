@@ -300,6 +300,7 @@ void ReleaseClosedWindow(WindowState* state) {
     RemoveMenuEntry(state);
     ReleaseDetails(state);
     ReleaseSidebar(state);
+    ReleaseHome(state);
     ReleaseEntry(state);
     // The templates and the timers of the restyled menu belong to this thread, which ends with the window.
     g_rowTemplate = nullptr;
@@ -377,7 +378,7 @@ void WatchWindowClose(HWND top) {
 }
 
 void OnWindowCreated(Inspectable const& rootObject) {
-    if (g_unloading || (!g_enabled && !g_detailsPane && !g_labels && !g_sidebar)) {
+    if (g_unloading || (!g_enabled && !g_detailsPane && !g_labels && !g_sidebar && !g_homeEnabled)) {
         return;
     }
     auto xamlRoot = rootObject.try_as<mux::XamlRoot>();
@@ -413,6 +414,7 @@ void OnWindowCreated(Inspectable const& rootObject) {
     state->entryTimer = timer;
     StartDetails(state);
     StartSidebar(state);
+    StartHome(state);
     Wh_Log(L"window created, window=%p, looking for the View flyout", top);
 }
 
@@ -699,6 +701,7 @@ void CloseEverything() {
                     RemoveMenuEntry(state);
                     ReleaseDetails(state);
                     ReleaseSidebar(state);
+                    ReleaseHome(state);
                     ReleaseEntry(state);
                     state->queue = nullptr;
                     delete state;

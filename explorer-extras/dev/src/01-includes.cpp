@@ -15,6 +15,7 @@
 #include <propsys.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <climits>
 #include <cmath>

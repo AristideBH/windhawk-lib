@@ -113,7 +113,7 @@ struct PanelDropTarget : IDropTarget {
             LogHresult(L"finding the drop target of a drop coming in");
         }
         Pidl target;
-        if (found && column) {
+        if (found && column && !column->homeKind) {
             target = DragTargetFolder(column, entry);
             if (!InboundTargetAllowed(state, column, entry, target)) {
                 target.reset();

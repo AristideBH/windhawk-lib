@@ -109,6 +109,21 @@ This file is generated from `settings.schema.json` by `docs/make-settings-doc.py
 | Order of the tags in the sidebar | Most recently used | Recent puts the tag you used last on top. My order keeps the order you give by dragging a tag row. |
 | Tags shown in the sidebar | 4 | The most recently used tags the sidebar lists, View all shows the others. -1 lists every tag. (-1 to 50) |
 
+## Home page
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Replace the Home page | off | Covers Explorer's Home page with widgets for Quick access, drives, the network, tags and recent files. This PC and folders stay as they are. |
+| Home background | Same as the Columns panel | Same follows the Columns panel's background. Acrylic, Mica and Mica Alt let the desktop show through, for a translucent Explorer. |
+| Quick access widget | on | Cards of the folders pinned to Quick access. |
+| Drives widget | on | Cards of the fixed and removable drives, with their free space. |
+| Network widget | on | Cards of the mapped network drives and network locations. Sections hidden from the page itself come back from its Sections list. |
+| Tags widget | on | A card for each tag with a preview of its files. Hidden while labels are off. |
+| Recent files widget | on | The files opened lately, from Windows' Recent folder. |
+| Card density | Normal | Compact makes the cards and rows smaller. |
+| Recent files shown | 12 | How many files the Recent files widget lists. (5 to 50) |
+| Files shown per tag card | 6 | How many files each tag card previews. (0 to 20) |
+
 ## Limits
 
 | Setting | Default | What it does |

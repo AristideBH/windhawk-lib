@@ -208,7 +208,15 @@ void TagsShowFlyout(mux::FrameworkElement const& anchor, muxc::Flyout const& fly
     TagsClosePrompt();
     t_tagsFlyout = flyout;
     Keep(flyout, flyout.Closed(winrt::auto_revoke, [](Inspectable const&, Inspectable const&) { t_tagsFlyout = nullptr; }));
-    flyout.ShowAt(anchor);
+    if (anchor.ActualHeight() > 300) {
+        // A whole view as anchor (no sidebar to point at): near its top, inside it.
+        muxc::Primitives::FlyoutShowOptions options;
+        options.Position(winrt::Windows::Foundation::Point{(float)anchor.ActualWidth() / 2, 80});
+        options.Placement(muxc::Primitives::FlyoutPlacementMode::Bottom);
+        flyout.ShowAt(anchor, options);
+    } else {
+        flyout.ShowAt(anchor);
+    }
 }
 
 // Says that another change is still running. Queued: the caller is often the handler of what would lose the keyboard.
@@ -217,7 +225,7 @@ void TagsBusyNotice(WindowState* state) {
         return;
     }
     state->queue.TryEnqueue([state]() {
-        if (g_unloading || StateForThisThread(false) != state || !state->sidebar || !state->sidebar->host) {
+        if (g_unloading || StateForThisThread(false) != state) {
             return;
         }
         try {
@@ -226,8 +234,16 @@ void TagsBusyNotice(WindowState* state) {
             message.MaxWidth(190);
             muxc::Flyout flyout;
             flyout.Content(message);
-            auto anchor = state->sidebar->tagsBlock.try_as<mux::FrameworkElement>();
-            TagsShowFlyout(anchor ? anchor : mux::FrameworkElement(state->sidebar->host), flyout);
+            mux::FrameworkElement anchor{nullptr};
+            if (state->sidebar && state->sidebar->host) {
+                anchor = state->sidebar->tagsBlock.try_as<mux::FrameworkElement>();
+                anchor = anchor ? anchor : mux::FrameworkElement(state->sidebar->host);
+            } else {
+                anchor = TagsFallbackAnchor(state);
+            }
+            if (anchor) {
+                TagsShowFlyout(anchor, flyout);
+            }
         } catch (...) {
             LogHresult(L"the notice of a running tag change");
         }
@@ -399,7 +415,8 @@ std::function<std::wstring(std::wstring const&)> TagsNewAccept() {
 // `rename`, when given, is what Rename does (the list of tags edits the name in place); else the sidebar's name box.
 template <typename Items>
 void TagsMenuItemsFor(WindowState* state, Items items, TagDef const& tag, bool withOpen = false,
-                      std::function<void(std::wstring const&)> rename = nullptr) {
+                      std::function<void(std::wstring const&)> rename = nullptr,
+                      std::function<void(std::wstring const&)> erase = nullptr) {
     std::wstring name = tag.name;
     if (withOpen) {
         // The row's own menu starts with where it leads: Open, Open in new tab, then a line.
@@ -461,7 +478,13 @@ void TagsMenuItemsFor(WindowState* state, Items items, TagDef const& tag, bool w
 
     muxc::MenuFlyoutItem remove;
     remove.Text(Str(L"sidebar.tags.delete"));
-    Keep(remove, remove.Click(winrt::auto_revoke, [state, name](Inspectable const&, mux::RoutedEventArgs const&) { TagsDelete(state, name); }));
+    Keep(remove, remove.Click(winrt::auto_revoke, [state, name, erase](Inspectable const&, mux::RoutedEventArgs const&) {
+        if (erase) {
+            erase(name);
+        } else {
+            TagsDelete(state, name);
+        }
+    }));
     items.Append(remove);
 }
 
@@ -536,11 +559,15 @@ TagRewriteResult TagsDeletePass(std::wstring const& name, std::vector<std::wstri
 
 void TagsRename(WindowState* state, std::wstring const& oldName) {
     SidebarPanel* panel = state ? state->sidebar : nullptr;
-    if (!panel) {
+    if (!state) {
         return;
     }
     if (TagsJobRunning()) {
         TagsBusyNotice(state);
+        return;
+    }
+    if (!panel) {
+        HomePromptRename(state, oldName, TagsFallbackAnchor(state));
         return;
     }
     TagsStartEdit(state, oldName, TagsDefOf(oldName).colour, oldName, TagsRenameAccept(state, oldName));
@@ -563,8 +590,16 @@ void TagsRecolour(WindowState* state, std::wstring const& name, int colour) {
 
 // Asks first (with the number of files that have the tag), then runs the pass.
 void TagsDelete(WindowState* state, std::wstring const& name) {
-    SidebarPanel* panel = state ? state->sidebar : nullptr;
-    if (!panel) {
+    if (!state) {
+        return;
+    }
+    SidebarPanel* panel = state->sidebar;
+    TagsConfirmDelete(state, name, panel ? TagsAnchorFor(panel, name) : TagsFallbackAnchor(state));
+}
+
+// The question of Delete, over `anchor`.
+void TagsConfirmDelete(WindowState* state, std::wstring const& name, mux::FrameworkElement const& anchor) {
+    if (!anchor) {
         return;
     }
     size_t count = TagIndexCount(name);
@@ -599,7 +634,7 @@ void TagsDelete(WindowState* state, std::wstring const& name) {
         TagsRunJob(state, running, job, true);
     }));
     Keep(no, no.Click(winrt::auto_revoke, [](Inspectable const&, mux::RoutedEventArgs const&) { TagsClosePrompt(); }));
-    TagsShowFlyout(TagsAnchorFor(panel, name), flyout);
+    TagsShowFlyout(anchor, flyout);
 }
 
 // Opens a new tab (on Home) and shows the tag's list in it once the tab has settled on its folder: a list opened earlier would see the

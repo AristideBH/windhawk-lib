@@ -85,6 +85,7 @@ struct DetailsPane {
     bool previewReady = false;        // The handler has loaded.
     RECT appliedRect = {};
     muxc::Grid inner{nullptr};  // The content: fades a little at each change of selection.
+    bool blank = false;         // The Home column of Columns has the focus: the pane stays, empty.
     muxc::ScrollViewer scroller{nullptr};
     RECT rect = {};
     bool visible = false;
@@ -3481,7 +3482,7 @@ bool TagViewSelectedPaths(WindowState* state, std::vector<std::wstring>* paths);
 // area, its selected rows are the selection (the pane shows them as it shows the file view's).
 bool PaneReadSelection(WindowState* state, DetailsPane* pane, std::wstring* key) {
     std::vector<std::wstring> listed;
-    if (TagViewSelectedPaths(state, &listed)) {
+    if (TagViewSelectedPaths(state, &listed) || HomeColumnSelectedPaths(state, &listed)) {
         unsigned long long hash = 1469598103934665603ULL;
         for (auto const& path : listed) {
             for (wchar_t c : path) {
@@ -3762,6 +3763,14 @@ void PaneStep(WindowState* state, DetailsPane* pane) {
             }
         }
     }
+    if (HomeCovering(state)) {
+        // The Home page lies over the file area and over the pane: the pane is never shown on it. Explorer's own setting is
+        // not touched, so the pane is back as soon as the window leaves Home.
+        if (pane->visible) {
+            PaneHide(pane);
+        }
+        return;
+    }
     if (gone) {
         if (pane->visible) {
             if (!g_paneAnim) {
@@ -3822,6 +3831,22 @@ void PaneStep(WindowState* state, DetailsPane* pane) {
         pane->requestedKey.clear();
         pane->enter = true;
         Wh_Log(L"details pane: shown");
+    }
+    // Columns on Home with the first column focused: nothing is selected there for the pane to show.
+    bool blank = HomeColumnFocused(state);
+    if (blank != pane->blank && pane->inner) {
+        pane->blank = blank;
+        pane->inner.Visibility(blank ? mux::Visibility::Collapsed : mux::Visibility::Visible);
+        if (blank) {
+            PaneClosePreview(pane);
+        } else {
+            pane->shownKey.clear();
+            pane->requestedKey.clear();
+            pane->enter = true;
+        }
+    }
+    if (blank) {
+        return;
     }
     // The mouse over the preview gives it the keyboard focus (so that the wheel and the keys
     // scroll it); leaving takes the focus back to the file list.
